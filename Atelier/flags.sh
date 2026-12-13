@@ -1,0 +1,1 @@
+flags=(-std=c++17 -mmacosx-version-min=13.0 -Wunguarded-availability -fobjc-arc -O3 -Wno-deprecated-declarations -framework AVFoundation -framework AppKit -framework Accelerate -framework CoreVideo -framework CoreMedia -framework ImageIO -framework QuartzCore -framework Metal -framework UniformTypeIdentifiers)

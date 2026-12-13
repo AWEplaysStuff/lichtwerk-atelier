@@ -1,0 +1,8 @@
+<resources>
+    <style name="Atelier" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF131417</item>
+        <item name="android:statusBarColor">#FF131417</item>
+        <item name="android:navigationBarColor">#FF131417</item>
+        <item name="android:colorAccent">#FFF2B27B</item>
+    </style>
+</resources>

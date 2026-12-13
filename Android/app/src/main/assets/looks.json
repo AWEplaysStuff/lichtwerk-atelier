@@ -1,0 +1,182 @@
+[
+  {
+    "file": "mood_teal_orange",
+    "name": "Teal & Orange",
+    "group": "Stimmung",
+    "desc": "Warme Haut vor kühlem Hintergrund",
+    "amount": 50,
+    "grain": 0.15,
+    "vignette": 0.3,
+    "glow": 0
+  },
+  {
+    "file": "mood_goldene_stunde",
+    "name": "Goldene Stunde",
+    "group": "Stimmung",
+    "desc": "Weiches, warmes Abendlicht",
+    "amount": 50,
+    "grain": 0.15,
+    "vignette": 0.25,
+    "glow": 0.55
+  },
+  {
+    "file": "mood_stiller_winter",
+    "name": "Stiller Winter",
+    "group": "Stimmung",
+    "desc": "Stille Winterfarben in Blaugrau",
+    "amount": 50,
+    "grain": 0.17,
+    "vignette": 0.2,
+    "glow": 0
+  },
+  {
+    "file": "mood_low_key",
+    "name": "Low Key",
+    "group": "Stimmung",
+    "desc": "Warme Lichtinseln und tiefes Schwarz",
+    "amount": 50,
+    "grain": 0.25,
+    "vignette": 0.5,
+    "glow": 0
+  },
+  {
+    "file": "mood_nordic_noir",
+    "name": "Nordic Noir",
+    "group": "Stimmung",
+    "desc": "Kühle Schatten und wenig Farbe",
+    "amount": 50,
+    "grain": 0.28,
+    "vignette": 0.45,
+    "glow": 0
+  },
+  {
+    "file": "mood_70er_film",
+    "name": "70er Film",
+    "group": "Stimmung",
+    "desc": "Cremige Lichter und olivgrüne Natur",
+    "amount": 50,
+    "grain": 0.4,
+    "vignette": 0.3,
+    "glow": 0
+  },
+  {
+    "file": "mood_bleach_bypass",
+    "name": "Bleach Bypass",
+    "group": "Stimmung",
+    "desc": "Raues Silber und kräftiger Kontrast",
+    "amount": 50,
+    "grain": 0.45,
+    "vignette": 0.35,
+    "glow": 0
+  },
+  {
+    "file": "mood_pastell_traum",
+    "name": "Pastell Traum",
+    "group": "Stimmung",
+    "desc": "Rosa Licht und mintgrüne Schatten",
+    "amount": 50,
+    "grain": 0.12,
+    "vignette": 0.1,
+    "glow": 0.4
+  },
+  {
+    "file": "film_portra400",
+    "name": "Portra 400",
+    "group": "Film",
+    "desc": "Sanfte Hauttöne, warmes Licht",
+    "amount": 50,
+    "grain": 0.35,
+    "vignette": 0.15,
+    "glow": 0.35
+  },
+  {
+    "file": "film_gold200",
+    "name": "Gold 200",
+    "group": "Film",
+    "desc": "Sonnig und nostalgisch",
+    "amount": 50,
+    "grain": 0.35,
+    "vignette": 0.15,
+    "glow": 0.35
+  },
+  {
+    "file": "film_ektar100",
+    "name": "Ektar 100",
+    "group": "Film",
+    "desc": "Klare Farben und tiefes Blau",
+    "amount": 50,
+    "grain": 0.35,
+    "vignette": 0.15,
+    "glow": 0.35
+  },
+  {
+    "file": "film_ultramax400",
+    "name": "Ultramax 400",
+    "group": "Film",
+    "desc": "Leuchtendes Rot und Gelb",
+    "amount": 50,
+    "grain": 0.35,
+    "vignette": 0.15,
+    "glow": 0.35
+  },
+  {
+    "file": "film_portra800",
+    "name": "Portra 800 +2",
+    "group": "Film",
+    "desc": "Dichte Schatten, kräftiger Kontrast",
+    "amount": 50,
+    "grain": 0.35,
+    "vignette": 0.15,
+    "glow": 0.35
+  },
+  {
+    "file": "film_pro400h",
+    "name": "Fuji Pro 400H",
+    "group": "Film",
+    "desc": "Helles Grün und weiche Pastelltöne",
+    "amount": 50,
+    "grain": 0.35,
+    "vignette": 0.15,
+    "glow": 0.35
+  },
+  {
+    "file": "film_c200",
+    "name": "Fuji C200",
+    "group": "Film",
+    "desc": "Frisches Grün in den Schatten",
+    "amount": 50,
+    "grain": 0.35,
+    "vignette": 0.15,
+    "glow": 0.35
+  },
+  {
+    "file": "film_vision3500t",
+    "name": "Vision3 500T",
+    "group": "Film",
+    "desc": "Kinokopie für Kunstlicht",
+    "amount": 50,
+    "grain": 0.35,
+    "vignette": 0.15,
+    "glow": 0.35
+  },
+  {
+    "file": "film_vision3250d",
+    "name": "Vision3 250D",
+    "group": "Film",
+    "desc": "Kino bei Tageslicht",
+    "amount": 50,
+    "grain": 0.35,
+    "vignette": 0.15,
+    "glow": 0.35
+  },
+  {
+    "file": "film_vision350d",
+    "name": "Vision3 50D",
+    "group": "Film",
+    "desc": "Feines Korn, klare Lichter",
+    "amount": 50,
+    "grain": 0.35,
+    "vignette": 0.15,
+    "glow": 0.35
+  }
+]

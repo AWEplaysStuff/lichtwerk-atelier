@@ -1,0 +1,496 @@
+// Port of Atelier/Develop.metal to OpenGL ES 3.1 compute. Each kernel is compiled on its own:
+// the app prepends "#version 310 es" and "#define K_<name>" (blur kernels also L and BLUR_FLOAT).
+// Functions mirror the Metal ones line by line; differences are marked "Android:".
+precision highp float;
+precision highp int;
+precision highp usampler2D;
+
+layout(std430,binding=0) readonly buffer ParamBlock {
+  int w,h,swap,flipX,flipY,full,mode,time;
+  float kr,kb,v[23];
+  int fit;
+  float src[5],dst[5],fr3[3],fb3[3],saturation;
+  int film,halo,crisp,dust,bloom;
+  float thr,fr,fg,fb,edge,soft,grain,cell,mono,chroma,norm;
+  uint seed;
+  float bloomStrength,shoulder;
+  int grey,fromX;
+  float line;
+  int depth,gw,gh,step;
+  float amount,relief,atmosphere;
+  // Android: the buffer is a window (ox,oy) of a frame fw x fh in output pixels;
+  // scale = source pixels per output pixel, sw x sh = oriented source size.
+  int fw,fh,ox,oy;
+  float scale;
+  int sw,sh,bits,planar,swapUV,nv12;  // nv12: bit depth of the export (finish)
+  // Android photos: linear light from the system decoder, white balance and exposure as gains,
+  // knee < 1 rolls the light above it into white ("Lichter retten").
+  float gainR,gainG,gainB,knee;
+} p;
+
+const int Strength=0,Exposure=1,Contrast=2,Warmth=3,Density=4,Skin=5,Depth=6,Glow=7,Dust=8,Edges=9,Reference=10,
+  Shadows=11,Highlights=12,TintAxis=13,Shoulder=14,Scatter=15,HaloHue=16,HaloRadius=17,HaloCut=18,
+  GrainScale=19,GrainColor=20,Crisp=21,ScatterRadius=22;
+
+float sat(float x){return clamp(x,0.,1.);}
+float yof(vec3 c){return .2126*c.r+.7152*c.g+.0722*c.b;}
+float hi(vec3 c){return max(c.r,max(c.g,c.b));}
+float lo(vec3 c){return min(c.r,min(c.g,c.b));}
+float smoothf(float x){x=sat(x);return x*x*(3.-2.*x);}
+vec3 limit(vec3 c){return clamp(c,0.,1.);}
+vec3 mixc(vec3 a,vec3 b,float t){return a+(b-a)*t;}
+vec3 gamut(vec3 c){
+  float y=sat(yof(c));vec3 d=c-y;
+  float k=max(hi(d)/max(.0001,1.-y),-lo(d)/max(.0001,y));
+  return k<.9?c:y+d*((1.-.01/(k-.8))/k);
+}
+vec4 halfLoad(uvec2 u){return vec4(unpackHalf2x16(u.x),unpackHalf2x16(u.y));}
+uvec2 halfStore(vec4 c){return uvec2(packHalf2x16(c.xy),packHalf2x16(c.zw));}
+
+// Buffers shared by the pixel kernels
+// Android: the working image in half floats (8 bytes a pixel): mobile GPUs bind at most 128 MB per buffer.
+layout(std430,binding=3) buffer Img { uvec2 img[]; };
+vec3 imgGet(uint i){return halfLoad(img[i]).xyz;}
+void imgSet(uint i,vec3 c){img[i]=halfStore(vec4(c,0.));}
+layout(std430,binding=4) buffer Light { uvec2 light[]; };
+layout(std430,binding=5) readonly buffer Tabs { float tabs[]; };
+
+float lerpTab(int o,float x){
+  x=clamp(x,0.,1.)*4096.;int i=int(x);if(i>=4096)return tabs[o+4096];
+  return tabs[o+i]+(tabs[o+i+1]-tabs[o+i])*(x-float(i));
+}
+float toScene(float d){return lerpTab(0,d);}
+float toDisplay(float s){s=max(s,0.);return lerpTab(4097,sqrt(s/(1.+.9*s)));}
+vec4 sources(vec3 s){
+  float y=yof(s),k=y>p.thr*.5?min((y-p.thr*.5)/p.thr,1.):0.;
+  k=k*k*(3.-2.*k);
+  return vec4(s.x*k,s.x*k,s.y*k,y);
+}
+uint pix(uvec2 xy){return xy.y*uint(p.w)+xy.x;}
+bool outside(uvec2 xy){return xy.x>=uint(p.w)||xy.y>=uint(p.h);}
+
+#if defined(K_grade) || defined(K_gradeRGB)
+layout(local_size_x=16,local_size_y=16) in;
+layout(std430,binding=1) readonly buffer Camera { vec4 camera[]; };
+layout(std430,binding=2) readonly buffer Look { vec4 look[]; };
+#define TABLE(T,c0,n) {\
+  vec3 c=limit(c0)*float(n-1);\
+  int r=min(n-2,int(c.r)),g=min(n-2,int(c.g)),b=min(n-2,int(c.b));\
+  int q=r+n*(g+n*b);\
+  vec3 r0=mixc(T[q].xyz,T[q+1].xyz,c.r-float(r)),r1=mixc(T[q+n].xyz,T[q+n+1].xyz,c.r-float(r));\
+  vec3 r2=mixc(T[q+n*n].xyz,T[q+n*n+1].xyz,c.r-float(r)),r3=mixc(T[q+n*n+n].xyz,T[q+n*n+n+1].xyz,c.r-float(r));\
+  result_=mixc(mixc(r0,r1,c.g-float(g)),mixc(r2,r3,c.g-float(g)),c.b-float(b));}
+vec3 tableCamera(vec3 c0){vec3 result_;TABLE(camera,c0,65);return result_;}
+vec3 tableLook(vec3 c0){vec3 result_;TABLE(look,c0,33);return result_;}
+// Color.h Edit::shade (Grade::map for stock 11) + vignette for one pixel. Android: no reference photo (fit).
+void develop(vec3 raw,uvec2 xy){
+  raw=p.mode==2?limit(raw):tableCamera(raw);
+  vec3 anchor=raw;
+  float y=yof(raw),e=exp2(p.v[Exposure]*.5);
+  vec3 c=raw*(e/(1.+y*(e-1.)));
+  y=yof(c);
+  float envelope=4.*y*(1.-y);
+  c+=envelope*(vec3(.09,.012,-.11)*(p.v[Warmth]*.01)+vec3(.04,-.055,.05)*(p.v[TintAxis]*.01));
+  float dr=c.r-c.g,dg=c.g-c.b;
+  float mask=smoothf((dr+.01)*18.)*smoothf((dg+.015)*19.)*smoothf(1.-abs(dr-1.42*dg)/(.006*30.))*smoothf(y*6.);
+  mask*=smoothf((hi(anchor)-lo(anchor))*14.);
+  vec3 result=y+(c-yof(c));
+  result=mixc(result,anchor+(yof(result)-yof(anchor)),mask*45.*.01);
+  c=limit(gamut(result));
+  if(p.v[Contrast]!=0.||p.v[Shadows]!=0.||p.v[Highlights]!=0.){
+    float l=yof(c);
+    if(l>0.){
+      float x=sat(l),q0=x+(x-.5)*4.*x*(1.-x)*p.v[Contrast]*(p.v[Contrast]>0.?.0048:.008);
+      float d=q0<.5?p.v[Shadows]:p.v[Highlights],q=(q0<.5?q0:1.-q0)*2.;
+      c*=(q0+d*.0014*16.*q*q*(1.-q)*(1.-q))/l;
+    }
+  }
+  y=yof(c);float rg=c.r-c.g,gb=c.g-c.b,span=hi(c)-lo(c);
+  mask=smoothf(rg*17.)*smoothf((gb+.04)*20.)*smoothf(y*6.)*(1.-smoothf((abs(rg-1.5*gb)/(.035+span)-.38)*1.6));
+  float t=p.v[Strength]*.01;
+  if(t>0.)c=mixc(c,tableLook(c),t*(1.-p.v[Skin]/100.*mask));
+  float density=1.+p.v[Density]*.01;
+  if(density!=1.){float l=yof(c);c=l+(c-l)*density;}
+  float rim=p.v[Edges]*.01;
+  if(rim>0.){
+    float u=(float(xy.x)+float(p.ox)+.5)/float(p.fw)*2.-1.,w=(float(xy.y)+float(p.oy)+.5)/float(p.fh)*2.-1.;
+    c*=1.-.55*rim*smoothf((sqrt(u*u+w*w)-.55)/.85);
+  }
+  uint i=pix(xy);
+  c=limit(c);
+  if(p.film!=0 && p.bloom==0 && p.depth==0){
+    c=vec3(toScene(c.x),toScene(c.y),toScene(c.z));
+    if(p.halo!=0||p.crisp!=0)light[i]=halfStore(sources(c));
+  }
+  imgSet(i,c);
+}
+#endif
+
+#ifdef K_grade
+// Export.h unpack. Android: the decoder's planes arrive as integer textures (10 bit in the high bits
+// like P010, or 8 bit), and the frame may be scaled down: average n x n source samples.
+#ifdef DIRECT_YUV
+uniform highp __samplerExternal2DY2YEXT decoded;
+uniform mat4 transform;
+#else
+uniform usampler2D Yt;
+uniform usampler2D UVt;
+uniform usampler2D Vt;  // planar 4:2:0 only
+#endif
+vec3 unpack(ivec2 o){
+  int a=p.flipX!=0?p.sw-1-o.x:o.x,b=p.flipY!=0?p.sh-1-o.y:o.y;
+  ivec2 s=p.swap!=0?ivec2(b,a):ivec2(a,b);
+  float mul=p.bits==8?256.:1.;
+  float scaleY=1./(64.*(p.full!=0?1023.:876.)),scaleC=1./(64.*(p.full!=0?1023.:896.)),black=p.full!=0?0.:4096.;
+#ifdef DIRECT_YUV
+  vec2 sz=vec2(p.sw,p.sh);
+  vec2 st=(vec2(s)+.5)/(p.swap!=0?sz.yx:sz);
+  st.y=1.-st.y;
+  vec3 codes=texture(decoded,(transform*vec4(st,0.,1.)).xy).xyz*(p.bits==8?65280.:65472.);
+  float yy=(codes.x-black)*scaleY,U=(codes.y-32768.)*scaleC,V=(codes.z-32768.)*scaleC;
+#else
+  uvec2 ch=p.planar!=0?uvec2(texelFetch(UVt,s/2,0).x,texelFetch(Vt,s/2,0).x):texelFetch(UVt,s/2,0).xy;
+  if(p.swapUV!=0)ch=ch.yx;
+  float yy=(float(texelFetch(Yt,s,0).x)*mul-black)*scaleY,U=(float(ch.x)*mul-32768.)*scaleC,V=(float(ch.y)*mul-32768.)*scaleC;
+#endif
+  float R=yy+2.*(1.-p.kr)*V,B=yy+2.*(1.-p.kb)*U,G=(yy-p.kr*R-p.kb*B)/(1.-p.kr-p.kb);
+  return vec3(R,G,B);
+}
+void main(){
+  uvec2 xy=gl_GlobalInvocationID.xy;
+  if(outside(xy))return;
+  if(p.scale==1.){
+    develop(unpack(ivec2(xy)+ivec2(p.ox,p.oy)),xy);
+    return;
+  }
+  vec2 at=(vec2(xy)+vec2(p.ox,p.oy))*p.scale;
+  int n=clamp(int(ceil(p.scale-.001)),1,3);
+  vec3 sum=vec3(0);
+  for(int j=0;j<n;j++)for(int i=0;i<n;i++){
+    ivec2 o=ivec2(at+(vec2(i,j)+.5)*(p.scale/float(n)));
+    sum+=unpack(clamp(o,ivec2(0),ivec2(p.sw-1,p.sh-1)));
+  }
+  develop(sum/float(n*n),xy);
+}
+#endif
+
+#ifdef K_gradeRGB
+// Photos: oriented linear sRGB light (half floats, may exceed 1) from the system decoder.
+// Android: Photo.h's RAW settings happen here, then the sRGB encoding Core Image would apply.
+layout(std430,binding=6) readonly buffer Rgb { uvec2 rgb[]; };
+float encode(float x){return x<=.0031308?12.92*x:1.055*pow(x,1./2.4)-.055;}
+void main(){
+  uvec2 xy=gl_GlobalInvocationID.xy;
+  if(outside(xy))return;
+  vec3 c=max(halfLoad(rgb[pix(xy)]).xyz,0.)*vec3(p.gainR,p.gainG,p.gainB);
+  float m=hi(c),knee=p.knee;
+  if(knee<1. && m>knee){float t=knee+(1.-knee)*(1.-exp(-(m-knee)/(1.-knee)));c*=t/m;}
+  c=min(c,1.);
+  develop(vec3(encode(c.r),encode(c.g),encode(c.b)),xy);
+}
+#endif
+
+#ifdef K_bloomSource
+layout(local_size_x=16,local_size_y=16) in;
+void main(){
+  uvec2 xy=gl_GlobalInvocationID.xy;
+  if(outside(xy))return;
+  uint i=pix(xy);
+  float excess=max(0.,(yof(imgGet(i))-.6)/.4);
+  light[i]=halfStore(vec4(excess*excess));
+}
+#endif
+
+#ifdef K_bloomApply
+layout(local_size_x=16,local_size_y=16) in;
+void main(){
+  uvec2 xy=gl_GlobalInvocationID.xy;
+  if(outside(xy))return;
+  uint i=pix(xy);
+  vec4 b=halfLoad(light[i]);
+  vec3 l=vec3(1,.96,.9)*(p.bloomStrength*(.55*b.x+.45*b.y));
+  imgSet(i,1.-(1.-imgGet(i))*(1.-limit(l)));
+}
+#endif
+
+#ifdef K_scene
+layout(local_size_x=16,local_size_y=16) in;
+void main(){
+  uvec2 xy=gl_GlobalInvocationID.xy;
+  if(outside(xy))return;
+  uint i=pix(xy);
+  vec3 f=imgGet(i),s=vec3(toScene(f.x),toScene(f.y),toScene(f.z));
+  imgSet(i,s);
+  if(p.halo!=0||p.crisp!=0)light[i]=halfStore(sources(s));
+}
+#endif
+
+#ifdef K_blur
+// film.h blur: two rounds of forward + backward exponential smoothing along one line, as an affine
+// prefix scan over S segments of L samples (one work group per line). Android: GLSL ES 3.1 allows
+// barrier() only at the top level of main(), so the scan steps are unrolled by macros.
+#define S 256
+layout(local_size_x=1,local_size_y=S) in;
+uniform uvec4 shape;  // length, step along a line, step between lines, number of lines
+uniform vec4 k;
+#ifdef BLUR_FLOAT
+layout(std430,binding=1) buffer Data { vec4 data[]; };
+vec4 load(uint i){return data[i];}
+void store(uint i,vec4 c){data[i]=c;}
+#else
+layout(std430,binding=1) buffer Data { uvec2 data[]; };
+vec4 load(uint i){return halfLoad(data[i]);}
+void store(uint i,vec4 c){data[i]=halfStore(c);}
+#endif
+// barrier() alone does not order shared memory on every GPU.
+#define SYNC memoryBarrierShared();barrier();
+shared vec4 sh[S];
+shared vec4 edgeV;
+vec4 t[L];
+vec4 K,val,Kd,yin,first;
+uint pos;
+void segment(bool back){
+  vec4 y=vec4(0),a=1.-k;
+  for(int n=0;n<L;n++){int j=back?L-1-n:n;y+=a*(t[j]-y);t[j]=y;}
+  K=vec4(1);
+  for(int n=0;n<L;n++)K*=k;
+  val=y;Kd=K;
+  sh[pos]=val;
+}
+void apply(bool back){
+  vec4 kk=k;
+  for(int n=0;n<L;n++){int j=back?L-1-n:n;t[j]+=kk*yin;kk*=k;}
+}
+#define STEP(d) { vec4 o=pos>=uint(d)?sh[pos-uint(d)]:vec4(0); SYNC if(pos>=uint(d))val+=Kd*o; sh[pos]=val; SYNC Kd*=Kd; }
+#define SWEEP(back,init,at) { pos=at; segment(back); SYNC \
+  STEP(1) STEP(2) STEP(4) STEP(8) STEP(16) STEP(32) STEP(64) STEP(128) \
+  yin=(pos>0u?sh[pos-1u]:vec4(0))+(pos>0u?pow(K,vec4(float(pos))):vec4(1))*init; SYNC apply(back); }
+// One round: forward from the first sample, then backward from the last (padding holds the end value).
+#define ROUND \
+  if(s==0u)edgeV=t[0]; \
+  SYNC \
+  first=edgeV; \
+  SWEEP(false,first,s) \
+  if(s==last/uint(L))edgeV=t[last%uint(L)]; \
+  SYNC \
+  first=edgeV; \
+  for(int j=0;j<L;j++)if(s*uint(L)+uint(j)>last)t[j]=first; \
+  SWEEP(true,first,uint(S)-1u-s)
+void main(){
+  uint s=gl_LocalInvocationID.y;
+  uint n=shape.x,last=n-1u,line=min(gl_WorkGroupID.x,shape.w-1u);
+  uint base=line*shape.z;
+  for(int j=0;j<L;j++)t[j]=load(base+min(s*uint(L)+uint(j),last)*shape.y);
+  ROUND
+  ROUND
+  if(gl_WorkGroupID.x<shape.w)
+    for(int j=0;j<L;j++)if(s*uint(L)+uint(j)<n)store(base+(s*uint(L)+uint(j))*shape.y,t[j]);
+}
+#endif
+
+#ifdef K_transpose
+layout(local_size_x=16,local_size_y=16) in;
+layout(std430,binding=1) readonly buffer From { uvec2 from[]; };
+layout(std430,binding=2) writeonly buffer To { uvec2 to[]; };
+uniform uvec2 size;
+shared uvec2 tile[16][17];
+void main(){
+  uvec2 tid=gl_LocalInvocationID.xy,group=gl_WorkGroupID.xy;
+  uvec2 at=group*16u+tid;
+  if(at.x<size.x&&at.y<size.y)tile[tid.y][tid.x]=from[at.y*size.x+at.x];
+  memoryBarrierShared();
+  barrier();
+  uvec2 o=group.yx*16u+tid;
+  if(o.x<size.y&&o.y<size.x)to[o.y*size.y+o.x]=tile[tid.x][tid.y];
+}
+#endif
+
+#if defined(K_gridMoments) || defined(K_gridHaze) || defined(K_localContrast)
+layout(local_size_x=16,local_size_y=16) in;
+layout(std430,binding=6) buffer Grid { vec4 grid[]; };
+#endif
+#ifdef K_gridMoments
+void main(){
+  uvec2 at=gl_GlobalInvocationID.xy;
+  if(at.x>=uint(p.gw)||at.y>=uint(p.gh))return;
+  float a=0.,b=0.;
+  int x0=int(at.x)*p.step,y0=int(at.y)*p.step,xmax=min(p.w,x0+p.step),ymax=min(p.h,y0+p.step);
+  for(int y=y0;y<ymax;y++)for(int x=x0;x<xmax;x++){float v=yof(imgGet(uint(y*p.w+x)));a+=v;b+=v*v;}
+  float n=float((xmax-x0)*(ymax-y0));
+  grid[int(at.y)*p.gw+int(at.x)]=vec4(a/n,a/n,b/n,0.);
+}
+#endif
+#ifdef K_gridHaze
+void main(){
+  uvec2 at=gl_GlobalInvocationID.xy;
+  if(at.x>=uint(p.gw)||at.y>=uint(p.gh))return;
+  int i=int(at.y)*p.gw+int(at.x);
+  vec4 g=grid[i];
+  float v=max(0.,g.z-g.y*g.y);
+  grid[i].w=smoothf((g.y-.12)*4.3)*smoothf(v*320.)*(1.-smoothf(v*30.));
+}
+#endif
+#ifdef K_localContrast
+void main(){
+  uvec2 xy=gl_GlobalInvocationID.xy;
+  if(outside(xy))return;
+  float fy=max(0.,(float(xy.y)+.5)/float(p.step)-.5);
+  int row=int(fy),next=min(p.gh-1,row+1);
+  fy-=float(row);
+  float fx=max(0.,(float(xy.x)+.5)/float(p.step)-.5);
+  int a=int(fx),b=min(p.gw-1,a+1);
+  fx-=float(a);
+  vec4 g=(grid[row*p.gw+a]*(1.-fx)+grid[row*p.gw+b]*fx)*(1.-fy)+(grid[next*p.gw+a]*(1.-fx)+grid[next*p.gw+b]*fx)*fy;
+  uint i=pix(xy);
+  vec3 c=imgGet(i);
+  float y=yof(c),mean=g.y,near=g.x;
+  float variance=max(0.,g.z-mean*mean);
+  float delta=near-mean;
+  float detail=(delta+.14*(y-near))/(1.+35.*variance+29.*delta*delta);
+  float mist=g.w;
+  float air=mist*(1.-smoothf((mean-.49)*3.5));
+  float body=(smoothf((mean-.20)*3.)-.5)*smoothf(variance*48.);
+  float layer=1.-smoothf(abs(delta)*5.);
+  float dy=p.relief*(detail*(1.-.45*air*layer)+.090*body*layer)+p.atmosphere*layer*(mist+air*(.45+1.6*(mean-y)));
+  float envelope=4.*y*(1.-y);
+  float offset=p.amount*envelope*dy;
+  if(offset!=0.){
+    vec3 shifted=c+offset;
+    c=lo(shifted)<0.||hi(shifted)>1.?limit(gamut(shifted)):shifted;
+  }
+  imgSet(i,c);
+}
+#endif
+
+#if defined(K_finish) || defined(K_show) || defined(K_frameOut)
+float hash(uint x){x^=x>>16;x*=0x7feb352du;x^=x>>15;x*=0x846ca68bu;x^=x>>16;return float(x)*2.3283064e-10-.5;}
+float hv(uint a,uint b,uint seed){return hash(a*73856093u^b*19349663u^seed*83492791u);}
+float vnoise(float u,float v,uint seed){
+  float fu=floor(u),fv=floor(v),tu=u-fu,tv=v-fv;
+  uint iu=uint(int(fu)+100000),iv=uint(int(fv)+100000);
+  tu=tu*tu*(3.-2.*tu);tv=tv*tv*(3.-2.*tv);
+  float a=hv(iu,iv,seed)+(hv(iu+1u,iv,seed)-hv(iu,iv,seed))*tu;
+  float b=hv(iu,iv+1u,seed)+(hv(iu+1u,iv+1u,seed)-hv(iu,iv+1u,seed))*tu;
+  return a+(b-a)*tv;
+}
+float grainAt(float x,float y,float cell,uint seed){
+  return 1.3*(.7*vnoise(x/cell,y/cell,seed)+.45*vnoise(x/(cell*.5)+17.3,y/(cell*.5)+5.1,seed+7u));
+}
+// film.h apply (rest) and Light.h shoulder for one pixel. Android: grain in frame coordinates.
+vec3 outputAt(uint x,uint row){
+  uint at=row*uint(p.w)+x;
+  vec3 f=imgGet(at);
+  if(p.film!=0){
+    vec3 s=f,l=s;
+    vec4 bl=halfLoad(light[at]);
+    if(p.halo!=0){
+      vec4 src=sources(s);
+      float br=.7*bl.x+.3*bl.y;
+      float dr=max(br-src.x,0.),dg=max(bl.z-src.z,0.);
+      l.x+=p.fr*dr;
+      l.y+=p.fr*p.fg*.35*dg;
+      l.z+=p.fr*p.fb*.35*dg;
+    }
+    if(p.crisp!=0){
+      float yc=max(yof(s),1e-5),b=max(bl.w,1e-5);
+      l*=min(max(pow(yc/b,.9*p.edge),.6),1.6);
+      l=l+(l*(b/yc)-l)*(.75*p.soft);
+    }
+    l=max(l,0.);
+    if(p.dust!=0){
+      float fx=float(int(x)+p.ox),fy=float(int(row)+p.oy);
+      float n0=grainAt(fx,fy,p.cell,p.seed);
+      float nr=vnoise(fx/p.cell,fy/p.cell,p.seed+101u),ng=vnoise(fx/p.cell,fy/p.cell,p.seed+202u);
+      float nb=vnoise(fx/(p.cell*1.4),fy/(p.cell*1.4),p.seed+303u);
+      vec3 nc=vec3(p.mono*n0+p.chroma*1.6*nr,p.mono*n0+p.chroma*1.6*ng,p.mono*n0+p.chroma*1.6*nb)*p.norm;
+      float e=log2(max(yof(l),1e-4)/.18);
+      float bell=exp(-(e+.3)*(e+.3)/(2.*2.4*2.4));
+      vec3 sigma=vec3(.9,.8,1.25)*(p.grain*1.7*bell);
+      l=vec3(l.x*exp2(sigma.x*nc.x),l.y*exp2(sigma.y*nc.y),l.z*exp2(sigma.z*nc.z));
+    }
+    f=vec3(toDisplay(l.x),toDisplay(l.y),toDisplay(l.z));
+  }
+  if(p.shoulder>0.){
+    float y=yof(f);
+    if(y>.55){
+      float d=max(0.,y-.55),o=y-d+d/(1.+1.55*sat(p.shoulder)*d);
+      f=o+(f-y)*(o/y)*(1.-.22*p.shoulder*smoothf((y-.55)/.45));
+    }
+  }
+  return f;
+}
+#endif
+
+#ifdef K_finish
+// Export.h pack into the encoder's layout. 10 bit: P010 (one thread per 2x2 block). 8 bit: NV12
+// or NV21 (one thread per 4x2 block, so every write is a whole 32-bit word).
+layout(local_size_x=16,local_size_y=16) in;
+layout(std430,binding=7) writeonly buffer Yuv { uint yuv[]; };
+void main(){
+  uvec2 block=gl_GlobalInvocationID.xy;
+  uint bw=p.nv12==8?4u:2u;  // nv12 holds the encoder's bit depth
+  if(block.x*bw>=uint(p.w)||block.y*2u>=uint(p.h))return;
+  uint W=uint(p.w),H=uint(p.h);
+  if(p.nv12==8){
+    vec3 mean[2];mean[0]=vec3(0);mean[1]=vec3(0);
+    for(uint j=0u;j<2u;j++){
+      uint row=block.y*2u+j,word=0u;
+      for(uint i=0u;i<4u;i++){
+        uint x=block.x*4u+i;
+        vec3 c=limit(outputAt(x,row));
+        mean[i/2u]+=c*.25;
+        word|=uint(int(16.5+219.*yof(c)))<<(8u*i);
+      }
+      yuv[(row*W+block.x*4u)/4u]=word;
+    }
+    uint word=0u;
+    for(uint b=0u;b<2u;b++){
+      float y=yof(mean[b]);
+      uint U=uint(int(128.5+112.*(mean[b].b-y)/.9278)),V=uint(int(128.5+112.*(mean[b].r-y)/.7874));
+      if(p.swapUV!=0){uint q=U;U=V;V=q;}
+      word|=(U|(V<<8))<<(16u*b);
+    }
+    yuv[(W*H+block.y*W+block.x*4u)/4u]=word;
+  }else{
+    vec3 mean=vec3(0);
+    for(uint j=0u;j<2u;j++){
+      uint row=block.y*2u+j,word=0u;
+      for(uint i=0u;i<2u;i++){
+        uint x=block.x*2u+i;
+        vec3 c=limit(outputAt(x,row));
+        mean+=c*.25;
+        word|=uint(int(64.5+876.*yof(c))<<6)<<(16u*i);
+      }
+      yuv[(row*W+block.x*2u)/2u]=word;
+    }
+    float y=yof(mean);
+    uint U=uint(int(512.5+448.*(mean.b-y)/.9278)<<6),V=uint(int(512.5+448.*(mean.r-y)/.7874)<<6);
+    yuv[(W*H+block.y*W+block.x*2u)/2u]=U|(V<<16);
+  }
+}
+#endif
+
+#ifdef K_show
+// Preview and playback: the export's pixels before YUV packing.
+layout(local_size_x=16,local_size_y=16) in;
+layout(rgba8,binding=0) writeonly uniform highp image2D view;
+void main(){
+  uvec2 xy=gl_GlobalInvocationID.xy;
+  if(outside(xy)||int(xy.x)<p.fromX)return;
+  vec3 c=limit(outputAt(xy.x,xy.y));
+  if(p.grey!=0)c=vec3(yof(c));
+  if(p.line>0. && abs(float(xy.x)+.5-float(p.fromX))<p.line)c=vec3(.965,.961,.945);
+  imageStore(view,ivec2(xy),vec4(c,1));
+}
+#endif
+
+#ifdef K_frameOut
+// Photo export and look thumbnails: RGBA8 in memory order, as Bitmap.copyPixelsFromBuffer expects.
+layout(local_size_x=16,local_size_y=16) in;
+layout(std430,binding=7) writeonly buffer Out { uint outPix[]; };
+void main(){
+  uvec2 xy=gl_GlobalInvocationID.xy;
+  if(outside(xy))return;
+  outPix[pix(xy)]=packUnorm4x8(vec4(limit(outputAt(xy.x,xy.y)),1));
+}
+#endif

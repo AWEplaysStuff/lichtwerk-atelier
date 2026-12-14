@@ -120,7 +120,7 @@ struct Edit {
         f[i]=limit(c);
       }
     });
-    if(v[Depth]>0)develop::light(f,p.w,p.h,develop::stocks[0],v[Depth]*.01f);
+    if(v[Depth]>0)develop::light(f,p.w,p.h,develop::stocks[0],v[Depth]*.01f,true);
     atelierLight::bloom(f,p.w,p.h,v[Scatter]*.01f,v[ScatterRadius]);
     auto fp=filmSettings();
     film::apply(f,p.w,p.h,fp,p.time,[](int){return false;});

@@ -1,6 +1,7 @@
 package de.lichtwerk.atelier
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Typeface
@@ -508,7 +509,8 @@ class MainActivity : Activity(), Listener {
         if (mode != edit.mode) engine.thumbs()
     }
     private fun updateProfile() {
-        profile.text = if (video) "${dimensions}  ·  %.2f fps  ·  %s ▾".format(fps, listOf("O-Log2", "O-Log", "Rec.709")[edit.mode])
+        profile.text = if (video && info.isNotBlank()) "$dimensions  ·  $info  ·  HDR ▾"
+            else if (video) "${dimensions}  ·  %.2f fps  ·  %s ▾".format(fps, listOf("O-Log2", "O-Log", "Rec.709")[edit.mode])
             else listOf(dimensions,info).filter { it.isNotBlank() }.joinToString("  ·  ")+" ▾"
     }
     private var dimensions = ""
@@ -516,7 +518,7 @@ class MainActivity : Activity(), Listener {
         PopupMenu(this,anchor).apply {
             menu.add(0,1,1,"Foto oder Video öffnen …")
             if(recentList().isNotEmpty()) menu.add(0,2,2,"Zuletzt geöffnet …")
-            if (loaded && video) menu.add(0,3,3,"Farbprofil ändern …")
+            if (loaded && video && info.isBlank()) menu.add(0,3,3,"Farbprofil ändern …")
             menu.add(0,4,4,if(wide) "Ins Hochformat drehen" else "Ins Querformat drehen")
             if (requestedOrientation != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER)
                 menu.add(0,5,5,"Automatisch drehen")
@@ -790,7 +792,37 @@ class MainActivity : Activity(), Listener {
         val u = uri ?: return
         prefs.edit().putString("edit:$u", edit.toJson(posUs / 1e6).toString()).apply()
     }
+    private var frameWidth = 0
+    private var frameHeight = 0
+    private var selectedOutput = Output.SDR
     private fun exportNow() {
+        if (!loaded || overlay.visibility == V.VISIBLE) return
+        if (playing) engine.pause()
+        val formats = mutableListOf<Output>()
+        if (video) {
+            if (Output.HLG.encoder(true, frameWidth, frameHeight) != null) {
+                formats.add(Output.MOBILE)
+                formats.add(Output.HLG)
+            }
+            if (frameWidth % 4 == 0 && Output.CHAT.encoder(false, frameWidth, frameHeight) != null) formats.add(Output.CHAT)
+            if (Output.DOLBY.encoder(true, frameWidth, frameHeight) != null) formats.add(Output.DOLBY)
+        } else if (android.os.Build.VERSION.SDK_INT >= 34) formats.add(Output.PHOTO)
+        if (formats.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("SDR exportieren?")
+                .setMessage(if (video) "Für diese Auflösung ist kein passender 10-Bit-Encoder verfügbar." else "Ultra HDR benötigt Android 14 oder neuer.")
+                .setPositiveButton("SDR speichern") { _, _ -> startExport(Output.SDR) }
+                .setNegativeButton("Abbrechen", null).show()
+            return
+        }
+        formats.add(Output.SDR)
+        val labels = formats.map { if (it == Output.SDR) (if (video) "SDR · Rec.709" else "SDR · JPEG") else it.label }
+        AlertDialog.Builder(this).setTitle(if (video) "Video exportieren" else "Foto exportieren")
+            .setItems(labels.toTypedArray()) { _, index -> startExport(formats[index]) }
+            .setNegativeButton("Abbrechen", null).show()
+    }
+
+    private fun startExport(output: Output) {
+        selectedOutput = output
         if (!loaded || overlay.visibility == V.VISIBLE) return
         if (playing) engine.pause()
         save()
@@ -798,11 +830,12 @@ class MainActivity : Activity(), Listener {
         exportStart = android.os.SystemClock.elapsedRealtime()
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         push()
-        engine.export()
+        engine.export(output)
     }
 
     // ---------- engine callbacks (main thread)
     override fun opened(name: String, video: Boolean, w: Int, h: Int, durationUs: Long, fps: Float, info: String, mode: Int) {
+        frameWidth = w; frameHeight = h
         this.video = video; this.durationUs = durationUs; this.fps = fps
         edit.mode = mode; loaded = true
         position(posUs, false)
@@ -837,9 +870,64 @@ class MainActivity : Activity(), Listener {
         overlayBar.progress = (value * 1000).toInt()
         overlayText.text = label + "\n%.0f %%".format(value * 100) + eta
     }
-    override fun finished(message: String, ok: Boolean) {
+    private fun shareZip(target: Uri) {
+        engine.cancel.set(false)
+        overlay.visibility = V.VISIBLE; overlayBar.progress = 0; overlayText.text = "ZIP wird erstellt …"
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        kotlin.concurrent.thread(name = "Lichtwerk ZIP") {
+            val result = runCatching {
+                Store.archive(applicationContext, target, engine.cancel) { pct ->
+                    runOnUiThread { overlayBar.progress = pct * 10 }
+                }
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                overlay.visibility = V.GONE
+                status.removeCallbacks(hideMessage)
+                result.onSuccess {
+                    status("ZIP in Downloads/Lichtwerk gespeichert")
+                    shareOriginal(it)
+                }.onFailure {
+                    status(if (engine.cancel.get()) "ZIP abgebrochen" else "ZIP fehlgeschlagen · ${it.message}")
+                }
+                status.postDelayed(hideMessage, 6000)
+            }
+        }
+    }
+
+    private fun shareOriginal(target: Uri) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = contentResolver.getType(target)
+            putExtra(Intent.EXTRA_STREAM, target)
+            clipData = android.content.ClipData.newRawUri("Lichtwerk", target)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try { startActivity(Intent.createChooser(intent, "Datei teilen")) }
+        catch (_: android.content.ActivityNotFoundException) { status("Keine App zum Teilen gefunden") }
+    }
+
+    override fun finished(message: String, ok: Boolean, target: Uri?) {
         window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         overlay.visibility = V.GONE; status(message); status.postDelayed(hideMessage, 6000)
+        if (isFinishing || isDestroyed) return
+        if (ok && target != null && selectedOutput != Output.SDR) {
+            if (selectedOutput == Output.CHAT) {
+                AlertDialog.Builder(this).setTitle("SDR-Kopie gespeichert")
+                    .setMessage("H.264 für den Chat. Für HDR das HDR-Original als Dokument senden.")
+                    .setPositiveButton("Teilen") { _, _ -> shareOriginal(target) }
+                    .setNegativeButton("Fertig", null).show()
+                return
+            }
+            AlertDialog.Builder(this).setTitle("${selectedOutput.label} gespeichert")
+                .setMessage("$message\n\nAls Original senden oder eine ZIP in Downloads/Lichtwerk speichern und teilen. Die ZIP schützt HDR vor Messenger-Komprimierung. Zum Ansehen zuerst entpacken.")
+                .setNeutralButton("Als ZIP teilen") { _, _ -> shareZip(target) }
+                .setPositiveButton("Original teilen") { _, _ -> shareOriginal(target) }
+                .setNegativeButton("Fertig", null).show()
+        } else if (!ok && selectedOutput != Output.SDR && !engine.cancel.get()) {
+            AlertDialog.Builder(this).setTitle("Export fehlgeschlagen").setMessage(message)
+                .setPositiveButton("Format wählen") { _, _ -> exportNow() }.setNegativeButton("Schließen", null).show()
+        }
     }
     override fun failed(message: String) { if (!loaded) empty.visibility = V.VISIBLE; status(message) }
 }

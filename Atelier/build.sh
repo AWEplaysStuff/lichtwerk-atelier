@@ -2,11 +2,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source Atelier/flags.sh
-app="${ATELIER_OUTPUT:-Lichtwerk Atelier 2.app}"
+app="${ATELIER_OUTPUT:-Lichtwerk Atelier 2.2.app}"
 out="$app/Contents"
 mkdir -p "$out/MacOS" "$out/Resources" obj
 python3 Atelier/assets.py "$out/Resources"
-cp Atelier/Develop.metal "$out/Resources/"
+sed '/^#include "hdr.h"$/{
+r src/hdr.h
+d
+}' Atelier/Develop.metal > "$out/Resources/Develop.metal"
 python3 - <<'PY'
 import array
 with open('obj/atelier-tables','wb') as out:
@@ -23,8 +26,8 @@ cat > "$out/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>de.lichtwerk.atelier.v13</string>
 <key>CFBundleExecutable</key><string>Atelier</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>2.0</string>
-<key>CFBundleVersion</key><string>20</string>
+<key>CFBundleShortVersionString</key><string>2.2</string>
+<key>CFBundleVersion</key><string>22</string>
 <key>CFBundleIconFile</key><string>Atelier.icns</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>CFBundleDevelopmentRegion</key><string>de</string>

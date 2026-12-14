@@ -17,6 +17,7 @@ struct GPUParams {  // layout of Params in Develop.metal
   float line;
   int depth,gw,gh,step;
   float amount,relief,atmosphere;
+  int hdrTransfer,hdrOutput;
 };
 using F4=float __attribute__((ext_vector_type(4)));
 struct Develop {
@@ -99,9 +100,10 @@ struct Develop {
     memcpy(f.data(),stillOut.contents,bytes);
     return f;
   }
-  static Encode make(const Edit &e,LW::Movie &m){
+  static Encode make(const Edit &e,LW::Movie &m,int hdrOutput=0){
     auto d=open(e,m);
     if(!d)return nullptr;
+    d->P.hdrOutput=hdrOutput;
     return [d](CVPixelBufferRef in,CVPixelBufferRef out,int time){return d->frame(in,out,time);};
   }
   bool setup(const Edit &e,LW::Movie &m,id<MTLDevice> device){
@@ -114,7 +116,7 @@ struct Develop {
     P.swap=fabs(t.b)>.5;
     P.flipX=P.swap?t.c<0:t.a<0;
     P.flipY=P.swap?t.b<0:t.d<0;
-    P.full=m.full;
+    P.full=m.full;P.hdrTransfer=m.hdrTransfer;
     apply(e);
     return true;
   }
@@ -310,6 +312,7 @@ static int gpuCheck(NSArray<NSString *> *args){
     {@"Lokaler Kontrast 100, Lichtschein, Halation",look(@"Teal & Orange"),{{Depth,100},{Scatter,40},{Glow,50}}},
     {@"Lokaler Kontrast 35",look(@"Goldene Stunde"),{{Depth,35}}},
   };
+  int hdrOutput=[args containsObject:@"--mobile"]?2:[args containsObject:@"--hdr"];
   int bad=0;
   for(auto &k:cases){
     Edit e;e.choose(k.look);
@@ -319,7 +322,8 @@ static int gpuCheck(NSArray<NSString *> *args){
                    "0.08 0.25 0.45 0.62 0.9 0.04 0.03 0.05 -0.05 -0.02 0.01 0.25");
     LW::Movie m;
     if(!m.open(url)||!m.seek(1.5))return 3;
-    auto encode=Develop::make(e,m);
+    if(m.hdrTransfer)e.mode=2;
+    auto encode=Develop::make(e,m,hdrOutput);
     if(!encode){NSLog(@"GPU nicht verfügbar");return 4;}
     long worst=0,off=0,total=0;
     for(int n=0;n<3;n++){
@@ -331,7 +335,7 @@ static int gpuCheck(NSArray<NSString *> *args){
       NSDictionary *attrs=@{(id)kCVPixelBufferIOSurfacePropertiesKey:@{},(id)kCVPixelBufferMetalCompatibilityKey:@YES};
       CVPixelBufferCreate(nullptr,p->w,p->h,kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,(__bridge CFDictionaryRef)attrs,&a);
       CVPixelBufferCreate(nullptr,p->w,p->h,kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,(__bridge CFDictionaryRef)attrs,&b);
-      pack(e.render(*p),a,p->w,p->h);
+      pack(e.render(*p),a,p->w,p->h,hdrOutput);
       [encode(CMSampleBufferGetImageBuffer(s),b,time) waitUntilCompleted];
       CVPixelBufferLockBaseAddress(a,0);CVPixelBufferLockBaseAddress(b,0);
       for(int pl=0;pl<2;pl++){

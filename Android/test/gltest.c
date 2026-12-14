@@ -39,7 +39,7 @@ static void unmap(void){glUnmapBuffer(SSBO);}
 // ParamBlock, std430 = packed 4-byte fields
 typedef struct { I w,h,swap,flipX,flipY,full,mode,time; float kr,kb,v[23]; I fit; float src[5],dst[5],r3[3],b3[3],saturation;
   I film,halo,crisp,dust,bloom; float thr,fr,fg,fb,edge,soft,grain,cell,mono,chroma,norm; U seed; float bloomStrength,shoulder;
-  I grey,fromX; float line; I depth,gw,gh,step; float amount,relief,atmosphere; I fw,fh,ox,oy; float scale; I sw,sh,bits,planar,swapUV,nv12;
+  I grey,fromX; float line; I depth,gw,gh,step; float amount,relief,atmosphere; I hdrTransfer,hdrOutput; I fw,fh,ox,oy; float scale; I sw,sh,bits,planar,swapUV,nv12;
   float gainR,gainG,gainB,knee; } Params;
 static unsigned short h2f_dummy;
 static float half2f(unsigned short h){unsigned s=(h>>15)&1,e=(h>>10)&31,m=h&1023;float f;

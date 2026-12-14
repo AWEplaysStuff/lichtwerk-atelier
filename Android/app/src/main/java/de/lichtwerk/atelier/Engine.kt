@@ -3,9 +3,6 @@ package de.lichtwerk.atelier
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaCodec
-import android.media.MediaCodecInfo
-import android.media.MediaCodecInfo.CodecProfileLevel as Profile
-import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
@@ -40,7 +37,7 @@ interface Listener {
     fun thumbs(images: List<Bitmap>)
     fun stats(text: String)
     fun progress(fraction: Float, label: String)
-    fun finished(message: String, ok: Boolean)
+    fun finished(message: String, ok: Boolean, target: Uri? = null)
     fun failed(message: String)
 }
 
@@ -131,12 +128,18 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
     fun pause() = h.post { guarded { stopPlay(); draw() } }
     fun mute(m: Boolean) { muted = m; sound?.mute(m) }
     fun thumbs() = h.post { guarded { makeThumbs() } }
-    fun export() {
+    fun export(output: Output = Output.SDR) {
         cancel.set(false)
         h.post {
             try {
                 check(hasFrame && ready) { "Keine Datei geöffnet" }
-                if (photo != null) exportPhoto() else exportVideo()
+                if (photo != null) {
+                    check(output == Output.SDR || output == Output.PHOTO)
+                    exportPhoto(output == Output.PHOTO)
+                } else {
+                    check(output != Output.PHOTO)
+                    exportVideo(output)
+                }
             } catch (x: Exception) {
                 Log.e(TAG, "Speichern", x)
                 main.post { ui.finished(x.message ?: "Export nicht möglich", false) }
@@ -171,9 +174,9 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
             } else {
                 src.photo = 0
                 val c = Clip(ctx, u); clip = c
-                src.rot = c.rot; src.full = c.full; src.kr = c.kr; src.kb = c.kb
+                src.rot = c.rot; src.full = c.full; src.kr = c.kr; src.kb = c.kb; src.hdrTransfer = c.hdrTransfer
                 val start = (time * 1e6).toLong()
-                val mode = edit?.mode ?: c.mode
+                val mode = if (c.hdrTransfer != 0) 2 else edit?.mode ?: c.mode
                 view.edit.mode = mode
                 if (G.glGetString(G.GL_EXTENSIONS).contains("GL_EXT_YUV_target")) {
                     var stream: ExternalFrames? = null
@@ -195,7 +198,7 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
                     seekTo(start)
                 }
                 check(hasFrame) { "Kein Videobild erhalten" }
-                main.post { ui.opened(name, true, c.ow, c.oh, c.durationUs, c.fps, "", mode) }
+                main.post { ui.opened(name, true, c.ow, c.oh, c.durationUs, c.fps, listOf("", "HLG", "PQ")[c.hdrTransfer], mode) }
             }
             if (photo != null) draw()
             Log.i(TAG, "Erstes Bild nach ${SystemClock.elapsedRealtime() - began} ms")
@@ -385,29 +388,18 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
     }
 
     // ---- export: full resolution, Export.h's YUV packing on the GPU, hardware HEVC
-    private fun encoderFor(tenBit: Boolean): Pair<String, Int>? {
-        val want = if (tenBit) MediaCodecInfo.CodecCapabilities.COLOR_FormatYUVP010 else MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible
-        for (info in MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos) {
-            if (!info.isEncoder || !info.isHardwareAccelerated) continue
-            if (MediaFormat.MIMETYPE_VIDEO_HEVC !in info.supportedTypes) continue
-            val caps = info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_HEVC)
-            if (want !in caps.colorFormats) continue
-            if (tenBit && caps.profileLevels.none { it.profile == Profile.HEVCProfileMain10 }) continue
-            return info.name to want
-        }
-        return null
-    }
-    private fun exportVideo() {
+    private fun exportVideo(output: Output) {
+        val hdr = output.hdrMode != 0
         val u = uri ?: return
         stopPlay()
         val e = view.edit.copy()
-        val name = displayName(ctx, u).substringBeforeLast('.') + " – " + cat.looks[e.look].name + ".mp4"
+        val name = displayName(ctx, u).substringBeforeLast('.') + " – " + cat.looks[e.look].name + (if (output == Output.CHAT) " Chat.mp4" else if (output == Output.MOBILE) " HLG.mp4" else if (hdr) " HDR.mp4" else ".mp4")
         val started = System.nanoTime()
         var ok = false; var msg = ""
         val c = checkNotNull(clip)
         val dec = checkNotNull(decoder)
         var enc: MediaCodec? = null; var muxer: MediaMuxer? = null
-        val es = Source().also { it.rot = c.rot; it.full = c.full; it.kr = c.kr; it.kb = c.kb }
+        val es = Source().also { it.rot = c.rot; it.full = c.full; it.kr = c.kr; it.kb = c.kb; it.hdrTransfer = c.hdrTransfer }
         val ed = Develop(shaders, cat)
         val yuv = IntArray(3)
         val writer = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "Atelier HEVC") }
@@ -428,18 +420,19 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
         try {
             val W = c.ow; val H = c.oh
             if (8L * W * H > maxBlock) error("${W}×$H ist größer als ein GPU-Puffer (${maxBlock shr 20} MB)")
-            var choice = encoderFor(true); var bits = 10
-            if (choice == null) { choice = encoderFor(false); bits = 8 }
-            if (choice == null) error("Kein HEVC-Encoder gefunden")
+            var choice = if (output == Output.CHAT) null else output.encoder(true, W, H); var bits = 10
+            if (choice == null && hdr) error("Kein passender 10-Bit-Encoder für ${output.label} bei ${W}×$H")
+            if (choice == null) { choice = output.encoder(false, W, H); bits = 8 }
+            if (choice == null) error("Kein passender Videoencoder gefunden")
             check(W % (if (bits == 10) 2 else 4) == 0 && H % 2 == 0) { "Dieses Bildformat lässt sich nicht verlustfrei ausrichten" }
-            val f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, W, H)
+            val f = MediaFormat.createVideoFormat(output.mime, W, H)
             f.setInteger(MediaFormat.KEY_COLOR_FORMAT, choice.second)
             f.setInteger(MediaFormat.KEY_BIT_RATE, max(c.bitrate, (W.toLong() * H * c.fps * .2).toInt().coerceAtMost(200_000_000)))
             f.setFloat(MediaFormat.KEY_FRAME_RATE, c.fps)
             f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-            if (bits == 10) f.setInteger(MediaFormat.KEY_PROFILE, Profile.HEVCProfileMain10)
-            f.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
-            f.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
+            if (bits == 10) f.setInteger(MediaFormat.KEY_PROFILE, output.profile)
+            f.setInteger(MediaFormat.KEY_COLOR_STANDARD, if (hdr) MediaFormat.COLOR_STANDARD_BT2020 else MediaFormat.COLOR_STANDARD_BT709)
+            f.setInteger(MediaFormat.KEY_COLOR_TRANSFER, if (hdr) MediaFormat.COLOR_TRANSFER_HLG else MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
             f.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
             f.setInteger(MediaFormat.KEY_PRIORITY, 1)
             f.setFloat(MediaFormat.KEY_OPERATING_RATE, c.fps)
@@ -508,7 +501,7 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
                     drain(false)
                 }
             }
-            ed.shape(W, H); ed.settings(e, W, H, 0, 0); ed.encoderLayout(bits)
+            ed.shape(W, H); ed.settings(e, W, H, 0, 0); ed.encoderLayout(bits, output)
             while (!cancel.get()) {
                 check(SystemClock.elapsedRealtime() - lastFrame < 12000) { "Videodecoder antwortet nicht" }
                 val fr = dec.next(50_000)
@@ -537,9 +530,10 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
             drain(true)
             check(started2 && frames > 0 && encoded == frames) { "Unvollständiger Export ($encoded von $frames Bildern)" }
             muxer.stop()
+            if (hdr) output.verifyVideo(pfd.fileDescriptor)
             ok = !cancel.get()
             val secs = (System.nanoTime() - started) / 1e9
-            msg = if (ok) "Gespeichert in Filme/Lichtwerk  ·  $frames Bilder in %.1f s  ·  HEVC $bits Bit".format(secs) else "Abgebrochen"
+            msg = if (ok) "Gespeichert in Filme/Lichtwerk  ·  $frames Bilder in %.1f s  ·  ${if (output != Output.SDR) output.label else "HEVC $bits Bit"}".format(secs) else "Abgebrochen"
             Log.i(TAG, "Export: $frames Bilder ${W}x$H in %.2f s, $bits Bit, ${choice.first}".format(secs))
         } catch (x: Exception) {
             if (!cancel.get()) Log.e(TAG, "export", x)
@@ -557,7 +551,7 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
         }
         val m = if (cancel.get() && !ok) "Abgebrochen" else msg
         val k = ok
-        main.post { ui.finished(m, k) }
+        main.post { ui.finished(m, k, if (k) out else null) }
         if (!closed) guarded { if (dec.direct != null) seekTo(frameUs) else draw() }
     }
     // The packed frame (Y then interleaved chroma) into the encoder's planes, row by row.
@@ -620,10 +614,11 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
         }
     }
 
-    private fun exportPhoto() {
+    private fun exportPhoto(hdr: Boolean) {
+        check(!hdr || android.os.Build.VERSION.SDK_INT >= 34) { "Ultra HDR benötigt Android 14." }
         val u = photoUri ?: return
         val e = view.edit.copy()
-        val name = displayName(ctx, u).substringBeforeLast('.') + " – " + cat.looks[e.look].name + ".jpg"
+        val name = displayName(ctx, u).substringBeforeLast('.') + " – " + cat.looks[e.look].name + (if (hdr) " HDR.jpg" else ".jpg")
         main.post { ui.progress(.1f, name) }
         var ok = false; var msg: String
         val started = System.nanoTime()
@@ -643,11 +638,13 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
             val bmp = read(out, p.w, p.h)
             main.post { ui.progress(.8f, name) }
             try {
+                if (hdr) UltraHdr.attach(bmp)
                 ctx.contentResolver.openOutputStream(target)!!.use {
                     check(bmp.compress(Bitmap.CompressFormat.JPEG, 95, it)) { "JPEG konnte nicht geschrieben werden" }
                 }
             } finally { bmp.recycle() }
-            Store.copyExif(ctx, u, target)
+            // Rewriting EXIF after compression can invalidate the JPEG's MPF gain map offsets.
+            if (hdr) UltraHdr.verify(ctx, target) else Store.copyExif(ctx, u, target)
             if (cancel.get()) throw java.util.concurrent.CancellationException()
             ok = true
             msg = "Gespeichert in Bilder/Lichtwerk  ·  ${p.w} × ${p.h} in %.1f s".format((System.nanoTime() - started) / 1e9)
@@ -660,7 +657,7 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
             if (ok) Store.publish(ctx, target) else Store.discard(ctx, target)
         }
         val m = msg; val k = ok
-        main.post { ui.finished(m, k) }
+        main.post { ui.finished(m, k, if (k) target else null) }
         guarded { draw() }
     }
 }

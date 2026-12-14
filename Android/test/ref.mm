@@ -1,5 +1,6 @@
 // Reference frames for the Android parity test: source planes, Edit::render + pack, Metal, and the parameters.
 #include "../../Atelier/Batch.h"
+static_assert(sizeof(atelier::GPUParams)==328);
 using namespace atelier;
 static void planes(CVPixelBufferRef b,FILE *f){
   CVPixelBufferLockBaseAddress(b,0);
@@ -16,6 +17,8 @@ int main(int argc,char **argv){ @autoreleasepool {
   auto look=[&](NSString *name){return (int)[[catalog valueForKey:@"name"] indexOfObject:name];};
   struct Case { const char *name; int look; vector<pair<int,float>> set; };
   vector<Case> cases={
+    {"mobile",look(@"Goldene Stunde"),{}},
+    {"hdr",look(@"Goldene Stunde"),{}},
     {"goldene",look(@"Goldene Stunde"),{}},
     {"teal",look(@"Teal & Orange"),{{Contrast,40},{Shadows,-30},{Highlights,25},{Scatter,60},{Shoulder,70},{Exposure,.6f},{Warmth,30}}},
     {"portra",look(@"Portra 400"),{{Glow,80},{HaloRadius,3},{Dust,60},{GrainColor,70},{Crisp,60},{Density,-40},{TintAxis,-50},{Edges,40}}},
@@ -28,6 +31,7 @@ int main(int argc,char **argv){ @autoreleasepool {
     for(auto [d,x]:k.set)e.v[d]=x;
     LW::Movie m;
     if(!m.open(url)||!m.seek(1.5))return 3;
+    if(m.hdrTransfer)e.mode=2;
     auto d=Develop::open(e,m);
     if(!d)return 4;
     CMSampleBufferRef s=[m.out copyNextSampleBuffer];
@@ -36,7 +40,8 @@ int main(int argc,char **argv){ @autoreleasepool {
     CVPixelBufferRef a=nullptr,b=nullptr;
     CVPixelBufferCreate(nullptr,p->w,p->h,kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,(__bridge CFDictionaryRef)attrs,&a);
     CVPixelBufferCreate(nullptr,p->w,p->h,kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,(__bridge CFDictionaryRef)attrs,&b);
-    pack(e.render(*p),a,p->w,p->h);
+    d->P.hdrOutput=!strcmp(k.name,"mobile")?2:!strcmp(k.name,"hdr");
+    pack(e.render(*p),a,p->w,p->h,d->P.hdrOutput);
     [d->frame(CMSampleBufferGetImageBuffer(s),b,p->time) waitUntilCompleted];
     auto in=CMSampleBufferGetImageBuffer(s);
     FILE *f=fopen([dir stringByAppendingFormat:@"/%s.bin",k.name].UTF8String,"wb");

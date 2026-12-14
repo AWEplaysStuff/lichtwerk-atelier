@@ -4,6 +4,15 @@
 
 Ziehe Videos oder einen Ordner ins Fenster. Links wählst du den Clip, unten den Look und rechts die Werkzeuge. Die 18 Looks beginnen bei 50 % und behalten deine gewählte Stärke beim Wechsel. Ein Klick auf das Symbol neben „Öffnen“ blendet die Clipspalte aus.
 
+## HDR und Versand
+
+Unter **Export** bleiben SDR und HDR getrennt wählbar. Die Vorschau zeigt SDR.
+
+- **HDR · Handy** hebt die Mitteltöne an und speichert 10-Bit-HEVC mit BT.2020 und HLG ohne Dolby-Vision-Metadaten. Die Galerie bestimmt, wann das Display auf HDR umschaltet.
+- **Dolby Vision 8.4** nutzt HLG als Basissignal. Die Verfügbarkeit hängt vom Encoder ab. Die App rechnet HLG und PQ vor dem Look in den Arbeitsfarbraum um und erzeugt das HDR-Signal nach der Bearbeitung neu.
+- **WhatsApp · SDR** erzeugt eine H.264-Kopie in Rec.709 für die direkte Wiedergabe im Chat. Um HDR zu erhalten, die HDR-Datei als Dokument oder im ZIP-Archiv senden und in der Galerie öffnen.
+- **HDR-Fotos** enthalten ein SDR-JPEG und eine Helligkeitskarte. Dafür sind Android 14 oder macOS 15 erforderlich. Bei Android entfällt im HDR-JPEG die nachträgliche EXIF-Kopie.
+
 ## Filmlicht in 1.3
 
 **Lookstärke** mischt nur die Farbtransformation. Halation, Korn, lokaler Kontrast und Vignette bleiben unabhängig davon wirksam. Für das neutrale Ausgangsbild oben **Neutral** wählen oder im eingepassten Bild die Maustaste gedrückt halten.
@@ -74,9 +83,9 @@ Ein Rechtsklick auf einen Clip öffnet weitere Befehle: Öffnen, Auswählen, Exp
 
 Atelier speichert Einstellungen und Position lokal pro Clip. Beim erneuten Öffnen sucht es nach Dateipfad, Größe und Änderungszeit. Nach einem Verschieben oder Umbenennen wird der Clip wie eine neue Datei behandelt. 1.3 kann Einstellungen aus älteren Versionen übernehmen. Werte, die genau der alten Vorgabe entsprechen, erhalten beim Einlesen die neue Vorgabe. Individuell abweichende Werte bleiben als Zahlen erhalten. Die stärkere Wirkung der Effekte verändert das Bild auch bei gleicher Zahl. Frühere Versionen und ihre Speicherstände bleiben separat.
 
-Für die getesteten OPPO-Dateien wertet die App BT.2020-Primärfarben mit BT.709-Transfer als O-Log2. Sonst nimmt sie Rec.709 an. Bei anderer Herkunft oben rechts prüfen und bei Bedarf auf O-Log, O-Log2 oder Rec.709 wechseln. HLG und PQ werden nicht unterstützt.
+Für die getesteten OPPO-Dateien wertet die App BT.2020-Primärfarben mit BT.709-Transfer als O-Log2. Sonst nimmt sie Rec.709 an. Bei anderer Herkunft oben rechts prüfen und bei Bedarf auf O-Log, O-Log2 oder Rec.709 wechseln. HLG und PQ werden automatisch erkannt.
 
-**Export** schreibt den aktiven Clip als neue HEVC-Main-10-MOV in Rec.709 mit der ausgerichteten Originalauflösung und der ersten kompatiblen Originaltonspur. Vergleich, Graustufen, Lupe, Zoom und Stummschaltung betreffen nur die Ansicht. Beim Abspielen rechnet die GPU jedes Bild in voller Auflösung mit Korn und Halation, dieselben Pixel wie im Export. Für feines Korn auf 1 : 1 schalten. Auch das Standbild rechnet die GPU. Nur beim Ziehen eines Reglers bleibt die Vorschau auf 1050 Pixel an der langen Seite begrenzt.
+**Export → SDR** schreibt den aktiven Clip als neue HEVC-Main-10-MOV in Rec.709 mit der ausgerichteten Originalauflösung und der ersten kompatiblen Originaltonspur. Vergleich, Graustufen, Lupe, Zoom und Stummschaltung betreffen nur die Ansicht. Beim Abspielen rechnet die GPU jedes Bild in voller Auflösung mit Korn und Halation, dieselben Pixel wie im Export. Für feines Korn auf 1 : 1 schalten. Auch das Standbild rechnet die GPU. Nur beim Ziehen eines Reglers bleibt die Vorschau auf 1050 Pixel an der langen Seite begrenzt.
 
 Über den Pfeil neben **Export** oder ⇧⌘E wählst du einen Zielordner für alle geladenen Clips. Vorhandene Namen bekommen eine laufende Nummer. Ein Abbruch lässt fertige Videos bestehen. Die Restzeit schätzt die App anhand der bisher gerenderten Bildfläche.
 

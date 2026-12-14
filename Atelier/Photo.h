@@ -103,7 +103,7 @@ struct Photo {
   }
 };
 // Writes the developed frame as JPEG, HEIC (10 bit) or 16-bit TIFF, chosen by the file extension.
-inline NSString *writePhoto(const Frame &f,int w,int h,NSDictionary *meta,NSURL *file) {
+inline NSString *writePhoto(const Frame &f,int w,int h,NSDictionary *meta,NSURL *file,bool hdrOutput=false) {
   S ext=file.pathExtension.lowercaseString;
   bool tiff=[ext hasPrefix:@"tif"],heic=[ext isEqual:@"heic"]||[ext isEqual:@"heif"];
   NSMutableData *data=[NSMutableData dataWithLength:size_t(w)*h*8];
@@ -119,14 +119,50 @@ inline NSString *writePhoto(const Frame &f,int w,int h,NSDictionary *meta,NSURL 
   auto image=CGImageCreate(w,h,16,64,8*w,cs,kCGBitmapByteOrder16Host|kCGImageAlphaNoneSkipLast,provider,nullptr,false,kCGRenderingIntentDefault);
   CGDataProviderRelease(provider);CGColorSpaceRelease(cs);
   UTType *type=tiff?UTTypeTIFF:heic?UTTypeHEIC:UTTypeJPEG;
-  auto dest=CGImageDestinationCreateWithURL((__bridge CFURLRef)file,(__bridge CFStringRef)type.identifier,1,nil);
-  if(!dest){CGImageRelease(image);return @"Datei lässt sich nicht anlegen.";}
   NSMutableDictionary *props=[NSMutableDictionary dictionary];
   for(S k in @[@"{Exif}",@"{GPS}",@"{TIFF}"])if(meta[k])props[k]=[meta[k] mutableCopy];
   props[(id)kCGImagePropertyOrientation]=@1;  // the pixels are already upright
   NSMutableDictionary *t=props[@"{TIFF}"];[t removeObjectForKey:@"Orientation"];
   if(!tiff)props[(id)kCGImageDestinationLossyCompressionQuality]=@.95;
   if(heic)props[(id)kCGImagePropertyDepth]=@10;
+  if(hdrOutput){
+    if(@available(macOS 15.0,*)){
+      CIImage *base=[[CIImage imageWithCGImage:image] imageBySettingProperties:props];
+      CGImageRelease(image);
+      if(![ext isEqual:@"jpg"] && ![ext isEqual:@"jpeg"])return @"HDR-Fotos benötigen die Endung .jpg.";
+      NSMutableData *linear=[NSMutableData dataWithLength:size_t(w)*h*8];
+      auto dst=(_Float16 *)linear.mutableBytes;
+      auto decode=[](float x){return x<=.04045f?x/12.92f:powf((x+.055f)/1.055f,2.4f);};
+      parallel(h,[&](int j){
+        for(int i=j*w;i<(j+1)*w;i++){
+          C c=limit(f[i]);
+          C rgb={decode(c.r),decode(c.g),decode(c.b)};
+          float x=hi(rgb);
+          rgb*=1.f+3.f*x*x;
+          dst[4*i]=rgb.r;dst[4*i+1]=rgb.g;dst[4*i+2]=rgb.b;dst[4*i+3]=1;
+        }
+      });
+      auto space=CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB);
+      CIImage *bright=[CIImage imageWithBitmapData:linear bytesPerRow:w*8 size:CGSizeMake(w,h) format:kCIFormatRGBAh colorSpace:space];
+      CGColorSpaceRelease(space);
+      if(@available(macOS 26.0,*))bright=[bright imageBySettingContentHeadroom:4.f];
+      auto ctx=[CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}];
+      auto srgb=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+      NSData *jpeg=[ctx JPEGRepresentationOfImage:base colorSpace:srgb options:@{
+        kCIImageRepresentationHDRImage:bright,(id)kCGImageDestinationLossyCompressionQuality:@.95}];
+      CGColorSpaceRelease(srgb);
+      auto src=jpeg?CGImageSourceCreateWithData((__bridge CFDataRef)jpeg,nil):nullptr;
+      auto map=src?CGImageSourceCopyAuxiliaryDataInfoAtIndex(src,0,kCGImageAuxiliaryDataTypeISOGainMap):nullptr;
+      if(src)CFRelease(src);
+      if(!map)return @"Die HDR-Helligkeitskarte konnte nicht erstellt werden.";
+      CFRelease(map);
+      return [jpeg writeToURL:file options:NSDataWritingWithoutOverwriting error:nil]?nil:@"HDR-Foto konnte nicht gespeichert werden.";
+    }
+    CGImageRelease(image);
+    return @"HDR-Fotos benötigen macOS 15 oder neuer.";
+  }
+  auto dest=CGImageDestinationCreateWithURL((__bridge CFURLRef)file,(__bridge CFStringRef)type.identifier,1,nil);
+  if(!dest){CGImageRelease(image);return @"Datei lässt sich nicht anlegen.";}
   CGImageDestinationAddImage(dest,image,(__bridge CFDictionaryRef)props);
   bool ok=CGImageDestinationFinalize(dest);
   CFRelease(dest);CGImageRelease(image);

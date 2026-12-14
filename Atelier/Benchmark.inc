@@ -5,10 +5,12 @@ static int bench(NSArray<NSString*> *args){
   auto idx=[[catalog valueForKey:@"name"] indexOfObject:args[4]];
   if(idx>=catalog.count)return 3;
   Job j{file,Edit(),true,1};j.edit.choose(int(idx));
-  if(args.count>6)j.edit.v[Depth]=[args[6] floatValue];  // optional Lokaler Kontrast
+  if(args.count>6 && ![args[6] isEqual:@"--hdr"])j.edit.v[Depth]=[args[6] floatValue];  // optional Lokaler Kontrast
+  j.hdrOutput=[args containsObject:@"--mobile"]?2:[args containsObject:@"--hdr"];
+  j.share=[args containsObject:@"--chat"];
   atomic_bool stop=false;
   for(int n=1;n<=[args[5] intValue];n++)@autoreleasepool{
-    S path=[NSString stringWithFormat:@"%@-%d.mov",args[3],n];
+    S path=[NSString stringWithFormat:@"%@-%d.%@",args[3],n,isPhoto(file)?@"jpg":(j.hdrOutput||j.share)?@"mp4":@"mov"];
     double t=CACurrentMediaTime();
     auto result=runJobs({j},[NSURL fileURLWithPath:path],false,stop,[](int,S,double,double){});
     double elapsed=CACurrentMediaTime()-t;

@@ -33,7 +33,7 @@ class DeviceCheck : Instrumentation(), Listener {
     override fun opened(name: String, video: Boolean, w: Int, h: Int, durationUs: Long, fps: Float, info: String, mode: Int) {
         Log.i(TAG, "Check $w × $h $fps fps, mode=$mode look=${edit.look} ${edit.v.toList()}")
         if (args.containsKey("play")) { engine.mute(true); engine.play() }
-        else engine.export()
+        else engine.export(args.getString("output")?.let { Output.valueOf(it) } ?: Output.SDR)
         started = true
     }
     override fun position(us: Long, playing: Boolean) {
@@ -46,7 +46,7 @@ class DeviceCheck : Instrumentation(), Listener {
         val pct = args.getString("stop")?.toInt() ?: 101
         if (fraction * 100 >= pct) engine.cancel.set(true)
     }
-    override fun finished(message: String, ok: Boolean) {
+    override fun finished(message: String, ok: Boolean, target: Uri?) {
         engine.release()
         Log.i(TAG, "Check Ende $message")
         Handler(Looper.getMainLooper()).postDelayed({ finish(if (ok) -1 else 0, Bundle().apply { putString("result", message) }) }, 500)

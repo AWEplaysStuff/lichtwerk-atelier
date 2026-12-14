@@ -96,6 +96,7 @@ object P {
     val mono = f(); val chroma = f(); val norm = f()
     val seed = f(); val bloomStrength = f(); val shoulder = f(); val grey = f(); val fromX = f(); val line = f()
     val depth = f(); val gw = f(); val gh = f(); val step = f(); val amount = f(); val relief = f(); val atmosphere = f()
+    val hdrTransfer = f(); val hdrOutput = f()
     val fw = f(); val fh = f(); val ox = f(); val oy = f(); val scale = f()
     val sw = f(); val sh = f(); val bits = f(); val planar = f(); val swapUV = f(); val nv12 = f()
     val gainR = f(); val gainG = f(); val gainB = f(); val knee = f()
@@ -106,6 +107,7 @@ object P {
 class Source {
     var external: ExternalFrames? = null
     var yTex = 0; var uvTex = 0; var vTex = 0
+    var hdrTransfer = 0
     var bits = 10; var planar = false; var full = false; var kr = .2126f; var kb = .0722f
     var rot = 0              // clockwise degrees to show upright
     var w = 0; var h = 0     // coded size (before rotation)
@@ -213,13 +215,14 @@ class Develop(private val sh: Shaders, private val cat: Catalog) {
         seti(P.swap, b(s.rot % 180 != 0))
         // Develop.h setup: rotation as flips of the coded frame, read through the swap.
         seti(P.flipX, b(s.rot == 90 || s.rot == 180)); seti(P.flipY, b(s.rot == 180 || s.rot == 270))
+        seti(P.hdrTransfer, if (s.photo == 0) s.hdrTransfer else 0)
         seti(P.full, b(s.full)); setf(P.kr, s.kr); setf(P.kb, s.kb)
         seti(P.sw, s.ow); seti(P.sh, s.oh); seti(P.bits, s.bits); seti(P.planar, b(s.planar)); seti(P.swapUV, 0)
         setf(P.scale, scale)
         seti(P.time, time); seti(P.seed, time * 3 + 1)
     }
     fun view(grey: Boolean, fromX: Int, line: Float) { seti(P.grey, b(grey)); seti(P.fromX, fromX); setf(P.line, line) }
-    fun encoderLayout(bits: Int) = seti(P.nv12, bits)
+    fun encoderLayout(bits: Int, output: Output) { seti(P.nv12, bits); seti(P.hdrOutput, output.hdrMode) }
 
     private fun upload() {
         G.glBindBuffer(G.GL_SHADER_STORAGE_BUFFER, paramBuf)

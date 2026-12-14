@@ -1,5 +1,6 @@
 #pragma once
 #include "preview.h"
+#include "hdr.h"
 #import <AVFoundation/AVFoundation.h>
 namespace LW {
 // Never pass a log frame through an automatic HDR / display conversion.
@@ -10,6 +11,7 @@ struct Movie {
   AVAssetReaderTrackOutput *out = nil;
   double start = 0, duration = 0, fps = 30, last = -1;
   bool full = false;
+  int hdrTransfer = 0;
   bool open(NSURL *url) {
     asset = [AVURLAsset URLAssetWithURL:url options:nil];
     track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
@@ -21,6 +23,9 @@ struct Movie {
       fps = track.nominalFrameRate;
     auto fmt =
         (__bridge CMFormatDescriptionRef)track.formatDescriptions.firstObject;
+    auto transfer=fmt?CMFormatDescriptionGetExtension(fmt,kCMFormatDescriptionExtension_TransferFunction):nullptr;
+    hdrTransfer=transfer && CFEqual(transfer,kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG)?1:
+                transfer && CFEqual(transfer,kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ)?2:0;
     full = fmt && CMFormatDescriptionGetExtension(
                       fmt, kCMFormatDescriptionExtension_FullRangeVideo) ==
                       kCFBooleanTrue;
@@ -104,7 +109,7 @@ struct Movie {
             swapAxes ? (t.c < 0 ? h - 1 - j : j) : (t.a < 0 ? w - 1 - i : i);
         int row =
             swapAxes ? (t.b < 0 ? w - 1 - i : i) : (t.d < 0 ? h - 1 - j : j);
-        p->pixels[row * p->w + x] = C{R, G, B};
+        p->pixels[row * p->w + x] = hdrTransfer?hdr::decode(C{R,G,B},hdrTransfer):C{R,G,B};
       }
     });
     CVPixelBufferUnlockBaseAddress(buf, kCVPixelBufferLock_ReadOnly);

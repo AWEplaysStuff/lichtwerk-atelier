@@ -2,6 +2,7 @@
 // Develop.h checks both against each other (--gpu-check).
 #include <metal_stdlib>
 using namespace metal;
+#include "hdr.h"
 struct Params {
   int w,h,swap,flipX,flipY,full,mode,time;
   float kr,kb,v[23];
@@ -15,6 +16,7 @@ struct Params {
   float line;       // playback: half width of the split line in pixels, 0 = none
   int depth,gw,gh,step;  // local contrast: on, grid size, grid cell in pixels
   float amount,relief,atmosphere;
+  int hdrTransfer,hdrOutput;
 };
 enum Dial { Strength, Exposure, Contrast, Warmth, Density, Skin, Depth, Glow, Dust, Edges, Reference,
   Shadows, Highlights, TintAxis, Shoulder, Scatter, HaloHue, HaloRadius, HaloCut,
@@ -129,7 +131,8 @@ kernel void grade(texture2d<ushort,access::read> Y [[texture(0)]],texture2d<usho
   ushort2 ch=UV.read(s/2).xy;
   float yy=(float(Y.read(s).x)-black)*scaleY,U=(float(ch.x)-32768)*scaleC,V=(float(ch.y)-32768)*scaleC;
   float R=yy+2*(1-p.kr)*V,B=yy+2*(1-p.kb)*U,G=(yy-p.kr*R-p.kb*B)/(1-p.kr-p.kb);
-  develop(float3(R,G,B),xy,p,camera,look,img,light,tabs);
+  float3 signal=float3(R,G,B);
+  develop(p.hdrTransfer?hdr::decode(signal,p.hdrTransfer):signal,xy,p,camera,look,img,light,tabs);
 }
 // Stills: the decoded preview, already oriented RGB.
 kernel void gradeRGB(device const float4 *rgb [[buffer(6)]],
@@ -270,7 +273,8 @@ kernel void localContrast(constant Params &p [[buffer(0)]],device float4 *img [[
   float offset=p.amount*envelope*dy;
   if(offset!=0){
     float3 shifted=c+offset;
-    c=lo(shifted)<0||hi(shifted)>1?limit(gamut(shifted)):shifted;
+    float over=max(-lo(shifted),hi(shifted)-1.f);
+    c=over>0?mixc(limit(shifted),limit(gamut(shifted)),smooth(over*100.f)):shifted;
   }
   img[i].xyz=c;
 }
@@ -348,12 +352,12 @@ kernel void finish(constant Params &p [[buffer(0)]],device const float4 *img [[b
   for(uint j=0;j<2;j++)for(uint i=0;i<2;i++){
     uint x=block.x*2+i,row=block.y*2+j;
     float3 f=output(p,img,light,tabs,x,row);
-    float3 c=limit(f);
+    float3 c=p.hdrOutput?hdr::encode(limit(f),p.hdrOutput==2):limit(f);
     mean+=c*.25f;
-    Y.write(ushort(int(64.5f+876*yof(c))<<6),uint2(x,row));
+    Y.write(ushort(int(64.5f+876*(p.hdrOutput?hdr::luma(c):yof(c)))<<6),uint2(x,row));
   }
-  float y=yof(mean);
-  UV.write(ushort4(ushort(int(512.5f+448*(mean.b-y)/.9278f)<<6),ushort(int(512.5f+448*(mean.r-y)/.7874f)<<6),0,0),block);
+  float y=p.hdrOutput?hdr::luma(mean):yof(mean);
+  UV.write(ushort4(ushort(int(512.5f+448*(mean.b-y)/(p.hdrOutput?.9407f:.9278f))<<6),ushort(int(512.5f+448*(mean.r-y)/(p.hdrOutput?.7373f:.7874f))<<6),0,0),block);
 }
 // Playback: the same pixels as the export, before YUV packing, into the view.
 kernel void show(constant Params &p [[buffer(0)]],device const float4 *img [[buffer(1)]],device const half4 *light [[buffer(2)]],

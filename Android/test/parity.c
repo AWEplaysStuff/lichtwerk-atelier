@@ -39,7 +39,7 @@ static void unmap(void){glUnmapBuffer(SSBO);}
 // ParamBlock, std430 = packed 4-byte fields
 typedef struct { I w,h,swap,flipX,flipY,full,mode,time; float kr,kb,v[23]; I fit; float src[5],dst[5],r3[3],b3[3],saturation;
   I film,halo,crisp,dust,bloom; float thr,fr,fg,fb,edge,soft,grain,cell,mono,chroma,norm; U seed; float bloomStrength,shoulder;
-  I grey,fromX; float line; I depth,gw,gh,step; float amount,relief,atmosphere; I fw,fh,ox,oy; float scale; I sw,sh,bits,planar,swapUV,nv12;
+  I grey,fromX; float line; I depth,gw,gh,step; float amount,relief,atmosphere; I hdrTransfer,hdrOutput; I fw,fh,ox,oy; float scale; I sw,sh,bits,planar,swapUV,nv12;
   float gainR,gainG,gainB,knee; } Params;
 static unsigned short h2f_dummy;
 static float half2f(unsigned short h){unsigned s=(h>>15)&1,e=(h>>10)&31,m=h&1023;float f;
@@ -96,9 +96,9 @@ int main(int argc,char**argv){
   int bad=0;
   for(int a=2;a<argc;a++){
     unsigned char*f=slurp(argv[a],&len); int*hd=(int*)f; int cw=hd[0],ch=hd[1],w=hd[2],h=hd[3],look=hd[4];
-    Params Pm; memset(&Pm,0,sizeof Pm); memcpy(&Pm,f+20,320);
-    float kHalo[4],kBloom[4]; memcpy(kHalo,f+340,16); memcpy(kBloom,f+356,16);
-    unsigned short*srcY=(unsigned short*)(f+372),*srcUV=srcY+cw*ch,*refY=srcUV+cw*ch/2,*refUV=refY+w*h,*metY=refUV+w*h/2,*metUV=metY+w*h;
+    Params Pm; memset(&Pm,0,sizeof Pm); memcpy(&Pm,f+20,328);
+    float kHalo[4],kBloom[4]; memcpy(kHalo,f+348,16); memcpy(kBloom,f+364,16);
+    unsigned short*srcY=(unsigned short*)(f+380),*srcUV=srcY+cw*ch,*refY=srcUV+cw*ch/2,*refUV=refY+w*h,*metY=refUV+w*h/2,*metUV=metY+w*h;
     Pm.fw=w;Pm.fh=h;Pm.ox=0;Pm.oy=0;Pm.scale=1;Pm.sw=w;Pm.sh=h;Pm.bits=10;Pm.planar=0;Pm.swapUV=0;Pm.nv12=10;Pm.gainR=Pm.gainG=Pm.gainB=1;Pm.knee=1;
     W_=w;H_=h;
     U t[2]; glGenTextures(2,t);

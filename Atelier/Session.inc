@@ -20,7 +20,7 @@
     bool opened=photo||m->open(file);
     bool restored=opened && restore(state,next,time);
     if(photo){next.mode=2;time=0;}
-    else if(opened && !restored)next.mode=detect(*m);
+    else if(opened && (!restored||m->hdrTransfer))next.mode=detect(*m);
     auto p=photo?photo->develop(next,PhotoSide):opened?m->read(time):nullptr;
     auto first=make_shared<atelier::Image>();
     if(p)first->make(*p,next,grey);
@@ -92,7 +92,7 @@
       auto p=photo?photo->develop(options,336):ok?m.read(min(1.,m.duration*.3)):nullptr;
       if(!p){dispatch_async(dispatch_get_main_queue(),^{self->labels[u.path]=@"Nicht lesbar";});return;}
       if(photo)options.mode=2;
-      else if(!edited)options.mode=detect(m);
+      else if(!edited||m.hdrTransfer)options.mode=detect(m);
       auto tiny=LW::reduce(*p,336);
       auto im=LW::display(tiny.neutral(options.mode),tiny.w,tiny.h);
       NSNumber *duration=photo?nil:@(m.duration);

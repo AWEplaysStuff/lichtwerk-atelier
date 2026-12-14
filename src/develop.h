@@ -97,7 +97,7 @@ inline C print(C c, int index, float skin) {
 // Estimate local light and contrast at two scales on a reduced grid.
 // Blur first and second moments separately so strong silhouettes can
 // suppress edge enhancement. No per-frame auto levels or temporal state.
-inline void light(Frame &f,int w,int h,const Stock &s,float amount) {
+inline void light(Frame &f,int w,int h,const Stock &s,float amount,bool blendEdge=false) {
   if (!amount || (!s.relief && !s.atmosphere)) return;
   int step = max(1,h/180), W=(w+step-1)/step, H=(h+step-1)/step;
   vector<float> near(W*H), square(W*H);
@@ -158,7 +158,14 @@ inline void light(Frame &f,int w,int h,const Stock &s,float amount) {
       float offset=amount*envelope*dy;
       if (offset != 0) {
         C shifted=c+offset;
-        c = lo(shifted)<0 || hi(shifted)>1 ? limit(gamut(shifted)) : shifted;
+        float over=max(-lo(shifted),hi(shifted)-1.f);
+        // Fade in gamut compression over the first 1% of overshoot. A hard
+        // switch causes saturated pixels to flicker when rounding crosses 1.
+        c=shifted;
+        if(over>0){
+          c=limit(gamut(shifted));
+          if(blendEdge)c=mix(limit(shifted),c,smooth(over*100.f));
+        }
       }
     }
   });

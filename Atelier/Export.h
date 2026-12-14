@@ -6,6 +6,7 @@
 #include <functional>
 #include <deque>
 #import <Metal/Metal.h>
+#import <VideoToolbox/VideoToolbox.h>
 namespace atelier {
 using Render = std::function<Frame(const Preview &)>;
 using Progress = std::function<bool(double)>;
@@ -60,14 +61,14 @@ inline shared_ptr<Preview> unpack(LW::Movie &m, CMSampleBufferRef s) {
             swapAxes ? (t.c < 0 ? h - 1 - j : j) : (t.a < 0 ? w - 1 - i : i);
         int row =
             swapAxes ? (t.b < 0 ? w - 1 - i : i) : (t.d < 0 ? h - 1 - j : j);
-        p->pixels[row * p->w + x] = C{R, G, B};
+        p->pixels[row * p->w + x] = m.hdrTransfer?hdr::decode(C{R,G,B},m.hdrTransfer):C{R,G,B};
       }
     });
     CVPixelBufferUnlockBaseAddress(buf, kCVPixelBufferLock_ReadOnly);
     return p;
 }
 
-inline bool pack(const Frame &f, CVPixelBufferRef buf,int w,int h) {
+inline bool pack(const Frame &f, CVPixelBufferRef buf,int w,int h,int hdrOutput=0) {
   if (!buf || f.size()!=size_t(w)*h || CVPixelBufferLockBaseAddress(buf,0)) return false;
   auto luma = (uint16_t *)CVPixelBufferGetBaseAddressOfPlane(buf,0);
   auto uv = (uint16_t *)CVPixelBufferGetBaseAddressOfPlane(buf,1);
@@ -80,13 +81,14 @@ inline bool pack(const Frame &f, CVPixelBufferRef buf,int w,int h) {
       for (int j=0;j<2;j++) {
         for (int i=0;i<2;i++) {
           C c=limit(f[(y+j)*w+x+i]);
+          if(hdrOutput)c=hdr::encode(c,hdrOutput==2);
           mean+=c*.25f;
-          luma[(y+j)*ys+x+i]=int(64.5f+876*yof(c))<<6;
+          luma[(y+j)*ys+x+i]=int(64.5f+876*(hdrOutput?hdr::luma(c):yof(c)))<<6;
         }
       }
-      float Y=yof(mean);
-      uv[row*cs+x]=int(512.5f+448*(mean.b-Y)/.9278f)<<6;
-      uv[row*cs+x+1]=int(512.5f+448*(mean.r-Y)/.7874f)<<6;
+      float Y=hdrOutput?hdr::luma(mean):yof(mean);
+      uv[row*cs+x]=int(512.5f+448*(mean.b-Y)/(hdrOutput?.9407f:.9278f))<<6;
+      uv[row*cs+x+1]=int(512.5f+448*(mean.r-Y)/(hdrOutput?.7373f:.7874f))<<6;
     }
   });
   CVPixelBufferUnlockBaseAddress(buf,0);
@@ -103,7 +105,7 @@ inline NSString *reason(NSError *e, NSString *fallback) {
 }
 // Run off the main thread. Source and target must be different, and target
 // must be new. Only publish the temporary file after successful finalization.
-inline NSString *writeMovie(NSURL *source, NSURL *target, Render render, Progress progress, Encode gpu=nullptr, LW::Movie *prepared=nullptr) {
+inline NSString *writeMovie(NSURL *source, NSURL *target, Render render, Progress progress, Encode gpu=nullptr, LW::Movie *prepared=nullptr,int hdrOutput=0) {
   @autoreleasepool {
     NSFileManager *fm=NSFileManager.defaultManager;
     if (!target.isFileURL || [fm fileExistsAtPath:target.path])
@@ -134,21 +136,34 @@ inline NSString *writeMovie(NSURL *source, NSURL *target, Render render, Progres
     struct Hold { CMSampleBufferRef s; ~Hold(){ if(s) CFRelease(s); } } held{first};
     if (!w || (w&1) || (h&1)) return @"Das Bildformat wird nicht unterstützt.";
     NSError *err=nil;
+    bool mp4=[target.pathExtension.lowercaseString isEqual:@"mp4"];
     Scratch tmp{[target.URLByDeletingLastPathComponent URLByAppendingPathComponent:
-        [NSString stringWithFormat:@".%@.mov",NSUUID.UUID.UUIDString]]};
-    AVAssetWriter *writer=[[AVAssetWriter alloc] initWithURL:tmp.url fileType:AVFileTypeQuickTimeMovie error:&err];
+        [NSString stringWithFormat:@".%@.%@",NSUUID.UUID.UUIDString,mp4?@"mp4":@"mov"]]};
+    AVAssetWriter *writer=[[AVAssetWriter alloc] initWithURL:tmp.url fileType:(mp4?AVFileTypeMPEG4:AVFileTypeQuickTimeMovie) error:&err];
     if (!writer) return reason(err,@"Kein Schreibzugriff.");
+    bool share=mp4&&!hdrOutput;
+    writer.shouldOptimizeForNetworkUse=mp4;
     writer.movieTimeScale=600000;
-    auto settings=@{AVVideoCodecKey:AVVideoCodecTypeHEVC, AVVideoWidthKey:@(w), AVVideoHeightKey:@(h),
-        AVVideoCompressionPropertiesKey:@{AVVideoProfileLevelKey:@"HEVC_Main10_AutoLevel",
+    NSMutableDictionary *compression=[@{AVVideoProfileLevelKey:@"HEVC_Main10_AutoLevel",
           AVVideoAverageBitRateKey:@(int(clamp(w*double(h)*m.fps*.24,6000000.,120000000.))),
           // The media engine is the export's bottleneck once frames come from the GPU.
-          @"PrioritizeEncodingSpeedOverQuality":@YES},
-        AVVideoColorPropertiesKey:@{AVVideoColorPrimariesKey:AVVideoColorPrimaries_ITU_R_709_2,
-          AVVideoTransferFunctionKey:AVVideoTransferFunction_ITU_R_709_2,
-          AVVideoYCbCrMatrixKey:AVVideoYCbCrMatrix_ITU_R_709_2}};
+          @"PrioritizeEncodingSpeedOverQuality":@YES} mutableCopy];
+    if(share){
+      compression[AVVideoProfileLevelKey]=AVVideoProfileLevelH264HighAutoLevel;
+      [compression removeObjectForKey:@"PrioritizeEncodingSpeedOverQuality"];
+    }
+    if(hdrOutput){
+      compression[AVVideoExpectedSourceFrameRateKey]=@(m.fps);
+      compression[(id)kVTCompressionPropertyKey_HDRMetadataInsertionMode]=(id)(hdrOutput==2?kVTHDRMetadataInsertionMode_None:kVTHDRMetadataInsertionMode_Auto);
+      compression[(id)kVTCompressionPropertyKey_PreserveDynamicHDRMetadata]=@NO;
+    }
+    auto settings=@{AVVideoCodecKey:share?AVVideoCodecTypeH264:AVVideoCodecTypeHEVC, AVVideoWidthKey:@(w), AVVideoHeightKey:@(h),
+        AVVideoCompressionPropertiesKey:compression,
+        AVVideoColorPropertiesKey:@{AVVideoColorPrimariesKey:hdrOutput?AVVideoColorPrimaries_ITU_R_2020:AVVideoColorPrimaries_ITU_R_709_2,
+          AVVideoTransferFunctionKey:hdrOutput?AVVideoTransferFunction_ITU_R_2100_HLG:AVVideoTransferFunction_ITU_R_709_2,
+          AVVideoYCbCrMatrixKey:hdrOutput?AVVideoYCbCrMatrix_ITU_R_2020:AVVideoYCbCrMatrix_ITU_R_709_2}};
     if (![writer canApplyOutputSettings:settings forMediaType:AVMediaTypeVideo])
-      return @"HEVC Main 10 ist für dieses Format nicht verfügbar.";
+      return share?@"H.264 ist für dieses Format nicht verfügbar.":@"HEVC Main 10 ist für dieses Format nicht verfügbar.";
     AVAssetWriterInput *video=[AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
     video.mediaTimeScale=track.naturalTimeScale;
     auto adaptor=[AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:video
@@ -174,6 +189,14 @@ inline NSString *writeMovie(NSURL *source, NSURL *target, Render render, Progres
     }
     if (![writer startWriting]) return reason(writer.error,@"Export konnte nicht starten.");
     [writer startSessionAtSourceTime:range.start];
+    auto append=[&](CVPixelBufferRef b,CMTime time){
+      if(hdrOutput){
+        CVBufferSetAttachment(b,kCVImageBufferColorPrimariesKey,kCVImageBufferColorPrimaries_ITU_R_2020,kCVAttachmentMode_ShouldPropagate);
+        CVBufferSetAttachment(b,kCVImageBufferTransferFunctionKey,kCVImageBufferTransferFunction_ITU_R_2100_HLG,kCVAttachmentMode_ShouldPropagate);
+        CVBufferSetAttachment(b,kCVImageBufferYCbCrMatrixKey,kCVImageBufferYCbCrMatrix_ITU_R_2020,kCVAttachmentMode_ShouldPropagate);
+      }
+      return [adaptor appendPixelBuffer:b withPresentationTime:time];
+    };
     double done=0;
     bool sound=audio!=nil,firstAudio=true;
     NSString *failure=nil;
@@ -240,7 +263,7 @@ inline NSString *writeMovie(NSURL *source, NSURL *target, Render render, Progres
             auto f=flights.front();flights.pop_front();
             [f.work waitUntilCompleted];
             bool ok=f.work.status==MTLCommandBufferStatusCompleted &&
-                    [adaptor appendPixelBuffer:f.out withPresentationTime:f.pts];
+                    append(f.out,f.pts);
             done=clamp((CMTimeGetSeconds(f.pts)-m.start)/m.duration,0.,.995);
             land(f);
             if (!ok) {failure=reason(writer.error,@"Bild konnte nicht encodiert werden.");break;}
@@ -258,7 +281,7 @@ inline NSString *writeMovie(NSURL *source, NSURL *target, Render render, Progres
           CVPixelBufferRef b=nullptr;
           bool ok=adaptor.pixelBufferPool &&
               CVPixelBufferPoolCreatePixelBuffer(nullptr,adaptor.pixelBufferPool,&b)==kCVReturnSuccess &&
-              pack(f,b,w,h) && [adaptor appendPixelBuffer:b withPresentationTime:pts];
+              pack(f,b,w,h,hdrOutput) && append(b,pts);
           if (b) CVPixelBufferRelease(b);
           if (!ok) {failure=reason(writer.error,@"Bild konnte nicht encodiert werden.");break;}
           done=clamp((CMTimeGetSeconds(pts)-m.start)/m.duration,0.,.995);

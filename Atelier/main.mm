@@ -176,7 +176,7 @@ using namespace atelier;
   B(nil,@"arrow.uturn.backward",w-311,13,31,32,Undo,history.empty()?4:0);
   B(nil,@"arrow.uturn.forward",w-278,13,31,32,Redo,future.empty()?4:0);
   if(rawPhoto)B(rawPhoto->raw?@"RAW":@"Foto",@"camera.aperture",w-235,13,100,32,Input,4);
-  else B(profile(edit.mode),@"camera.aperture",w-235,13,100,32,Input,1);
+  else B(movie && movie->hdrTransfer?(movie->hdrTransfer==1?@"HLG":@"PQ"):profile(edit.mode),@"camera.aperture",w-235,13,100,32,Input,1);
   if(clips.count>1){
     box({w-122,13,101,32},hover==Save||hover==ExportMenu?pale:key,8);
     text(@"Export",{w-122,13,71,32},13,bg,.32,NSTextAlignmentCenter);
@@ -507,6 +507,7 @@ using namespace atelier;
   }
   if(rawPhoto && (i==Input||i==Play||i==Prev||i==Next||i==Speaker))return;  // nothing to play in a photo
   if(i==Input){
+    if(movie && movie->hdrTransfer){[self message:@"HDR-Eingang   ·   Vorschau in Rec.709"];return;}
     [self menu:@[@"OPPO O-Log2",@"OPPO O-Log",@"Rec.709 · bereits entwickelt"] base:500 point:{self.bounds.size.width-240,53}];return;
   }
   if(i==Play){

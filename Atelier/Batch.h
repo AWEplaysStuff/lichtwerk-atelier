@@ -8,10 +8,12 @@ struct Job {
   Edit edit;
   bool automatic;
   double cost;
+  int hdrOutput=0; // 0 SDR, 1 Dolby Vision with HLG base, 2 brighter HLG
+  bool share=false;
 };
 inline S outputName(const Job &j){
-  return [NSString stringWithFormat:@"%@ – %@",j.source.lastPathComponent.stringByDeletingPathExtension,
-           catalog[j.edit.look][@"name"]];
+  return [NSString stringWithFormat:@"%@ – %@%@",j.source.lastPathComponent.stringByDeletingPathExtension,
+           catalog[j.edit.look][@"name"],j.share?@" Chat":j.hdrOutput==2?@" HLG":j.hdrOutput?@" HDR":@""];
 }
 inline NSURL *freshPath(NSURL *folder,S stem,S ext=@"mov") {
   for(int n=1;;n++){
@@ -34,7 +36,7 @@ inline Results runJobs(vector<Job> jobs,NSURL *target,bool folder,atomic_bool &c
     j.cost=1;
     if(isPhoto(j.source)){j.edit.mode=2;j.cost=60e6;continue;}  // about one second of 4K video
     if(m.open(j.source)){
-      if(j.automatic)j.edit.mode=detect(m);
+      if(j.automatic||m.hdrTransfer)j.edit.mode=detect(m);
       auto size=m.track.naturalSize;
       j.cost=max(1.,m.duration*m.fps*size.width*size.height);
     }
@@ -44,7 +46,7 @@ inline Results runJobs(vector<Job> jobs,NSURL *target,bool folder,atomic_bool &c
   for(int i=0;i<jobs.size()&&!cancel.load();i++)@autoreleasepool{
     auto &j=jobs[i];
     bool still=isPhoto(j.source);
-    auto file=folder?freshPath(target,outputName(j),still?@"jpg":@"mov"):target;
+    auto file=folder?freshPath(target,outputName(j),still?@"jpg":(j.hdrOutput||j.share)?@"mp4":@"mov"):target;
     double last=-1;
     if(still){
       update(i,file.lastPathComponent,done/total,-1);
@@ -57,7 +59,7 @@ inline Results runJobs(vector<Job> jobs,NSURL *target,bool folder,atomic_bool &c
         auto gpu=Develop::forStills();  // freed after this photo: full size needs several GB
         Frame f=gpu?gpu->still(*p,j.edit):j.edit.render(*p);
         if(cancel.load())break;
-        error=writePhoto(f,p->w,p->h,photo->meta,file);
+        error=writePhoto(f,p->w,p->h,photo->meta,file,j.hdrOutput);
       }
       if(!error)results.saved++;
       else if(!cancel.load())[results.errors addObject:[NSString stringWithFormat:@"%@ – %@",j.source.lastPathComponent,error]];
@@ -67,7 +69,7 @@ inline Results runJobs(vector<Job> jobs,NSURL *target,bool folder,atomic_bool &c
     }
     LW::Movie m;
     bool opened=m.open(j.source);
-    auto gpu=opened?Develop::make(j.edit,m):nullptr;
+    auto gpu=opened?Develop::make(j.edit,m,j.hdrOutput):nullptr;
     auto error=writeMovie(j.source,file,[&](const Preview &p){return j.edit.render(p);},[&](double u){
       if(cancel.load())return false;
       double elapsed=CACurrentMediaTime()-start;
@@ -77,7 +79,7 @@ inline Results runJobs(vector<Job> jobs,NSURL *target,bool folder,atomic_bool &c
         update(i,file.lastPathComponent,fraction,elapsed>2 && fraction>.0001?elapsed*(1-fraction)/fraction:-1);
       }
       return true;
-    },gpu,opened?&m:nullptr);
+    },gpu,opened?&m:nullptr,j.hdrOutput);
     if(!error)results.saved++;
     else if(!cancel.load())[results.errors addObject:[NSString stringWithFormat:@"%@ – %@",j.source.lastPathComponent,error]];
     done+=j.cost;

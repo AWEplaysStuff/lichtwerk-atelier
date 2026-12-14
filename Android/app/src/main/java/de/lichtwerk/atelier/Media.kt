@@ -48,6 +48,7 @@ class Clip(ctx: Context, val uri: Uri) {
     val w: Int; val h: Int; val rot: Int
     val fps: Float
     val durationUs: Long
+    val hdrTransfer: Int
     val tenBit: Boolean
     val mode: Int        // 0 = O-Log2, 2 = Rec.709 (Library.h detect)
     val full: Boolean
@@ -67,7 +68,12 @@ class Clip(ctx: Context, val uri: Uri) {
         val standard = if (format.containsKey(MediaFormat.KEY_COLOR_STANDARD)) format.getInteger(MediaFormat.KEY_COLOR_STANDARD) else 0
         val transfer = if (format.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) format.getInteger(MediaFormat.KEY_COLOR_TRANSFER) else 0
         full = format.containsKey(MediaFormat.KEY_COLOR_RANGE) && format.getInteger(MediaFormat.KEY_COLOR_RANGE) == MediaFormat.COLOR_RANGE_FULL
-        tenBit = (mime == MediaFormat.MIMETYPE_VIDEO_HEVC && profile in listOf(Profile.HEVCProfileMain10, Profile.HEVCProfileMain10HDR10, Profile.HEVCProfileMain10HDR10Plus)) ||
+        hdrTransfer = when (transfer) {
+            MediaFormat.COLOR_TRANSFER_HLG -> 1
+            MediaFormat.COLOR_TRANSFER_ST2084 -> 2
+            else -> 0
+        }
+        tenBit = hdrTransfer != 0 || (mime == MediaFormat.MIMETYPE_VIDEO_HEVC && profile in listOf(Profile.HEVCProfileMain10, Profile.HEVCProfileMain10HDR10, Profile.HEVCProfileMain10HDR10Plus)) ||
             standard == MediaFormat.COLOR_STANDARD_BT2020
         mode = if (standard == MediaFormat.COLOR_STANDARD_BT2020 && transfer == MediaFormat.COLOR_TRANSFER_SDR_VIDEO) 0 else 2
         val wide = standard == MediaFormat.COLOR_STANDARD_BT2020
@@ -396,6 +402,49 @@ object Store {
         val coll = if (video) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
                    else MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         return ctx.contentResolver.insert(coll, values)!!
+    }
+    // A ZIP is shared as a document, so media optimizers never see the enclosed MP4 or JPEG.
+    fun archive(ctx: Context, source: Uri, cancel: java.util.concurrent.atomic.AtomicBoolean, progress: (Int) -> Unit): Uri {
+        val name = displayName(ctx, source).substringAfterLast('/').substringAfterLast('\\')
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "$name.zip")
+            put(MediaStore.MediaColumns.MIME_TYPE, "application/zip")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Lichtwerk")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val resolver = ctx.contentResolver
+        val downloads = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val zip = checkNotNull(resolver.insert(downloads, values)) { "ZIP konnte nicht angelegt werden" }
+        try {
+            resolver.openAssetFileDescriptor(source, "r")!!.use { fd ->
+                val length = fd.length
+                fd.createInputStream().use { input ->
+                    java.util.zip.ZipOutputStream(resolver.openOutputStream(zip)!!.buffered()).use { dst ->
+                        dst.setLevel(java.util.zip.Deflater.NO_COMPRESSION)
+                        dst.putNextEntry(java.util.zip.ZipEntry(name))
+                        val bytes = ByteArray(256 * 1024)
+                        var total = 0L
+                        var last = -1
+                        while (!cancel.get()) {
+                            val n = input.read(bytes)
+                            if (n < 0) break
+                            dst.write(bytes, 0, n)
+                            total += n
+                            val percent = if (length > 0) (100 * total / length).toInt() else 0
+                            if (percent != last) { progress(percent); last = percent }
+                        }
+                        if (cancel.get()) throw java.util.concurrent.CancellationException()
+                        check(total > 0 && (length < 0 || total == length)) { "Datei unvollständig" }
+                    }
+                }
+            }
+            if (cancel.get()) throw java.util.concurrent.CancellationException()
+            publish(ctx, zip)
+            return zip
+        } catch (e: Exception) {
+            discard(ctx, zip)
+            throw e
+        }
     }
     fun publish(ctx: Context, uri: Uri) {
         ctx.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)

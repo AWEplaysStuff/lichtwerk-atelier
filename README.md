@@ -14,8 +14,17 @@
 - **Licht, Farbe, Schein und Textur:** Tonkurve, Belichtung, Kontrast, weiche Lichter, lokaler Kontrast, Wärme und Tönung, Hauttonschutz, Halation, Lichtschein, Filmkorn, Schärfe und Vignette.
 - **Vergleichen:** Look, geteiltes Bild mit verschiebbarer Linie, neutral, Graustufen und 1:1-Pixelansicht. Gedrückt halten zeigt kurz das Original.
 - **Videos und Fotos:** O-Log2, O-Log und Rec.709. Dazu RAW-Fotos (DNG), JPEG und HEIC mit eigenem RAW-Reiter für Temperatur, Tönung, Belichtung und Lichter.
-- **Export in voller Qualität:** Video als HEVC 10 Bit mit Originalton, Fotos als JPEG (Mac zusätzlich HEIC und 16-Bit-TIFF), jeweils mit Aufnahmedaten. Auf dem Mac auch mehrere Clips auf einmal.
+- **Export in voller Qualität:** Video als HEVC 10 Bit mit Originalton, Fotos als JPEG (Mac zusätzlich HEIC und 16-Bit-TIFF), bei SDR mit Aufnahmedaten. Auf dem Mac auch mehrere Clips auf einmal.
 - **Flüssige Wiedergabe:** Korn und Halation laufen beim Abspielen mit, du siehst also schon beim Anschauen das fertige Bild.
+
+## HDR und Versand
+
+Unter **Export** bleiben SDR und HDR getrennt wählbar. Die Vorschau zeigt SDR.
+
+- **HDR · Handy** hebt die Mitteltöne an und speichert 10-Bit-HEVC mit BT.2020 und HLG ohne Dolby-Vision-Metadaten. Die Galerie bestimmt, wann das Display auf HDR umschaltet.
+- **Dolby Vision 8.4** nutzt HLG als Basissignal. Die Verfügbarkeit hängt vom Encoder ab. Die App rechnet HLG und PQ vor dem Look in den Arbeitsfarbraum um und erzeugt das HDR-Signal nach der Bearbeitung neu.
+- **WhatsApp · SDR** erzeugt eine H.264-Kopie in Rec.709 für die direkte Wiedergabe im Chat. Um HDR zu erhalten, die HDR-Datei als Dokument oder im ZIP-Archiv senden und in der Galerie öffnen.
+- **HDR-Fotos** enthalten ein SDR-JPEG und eine Helligkeitskarte. Dafür sind Android 14 oder macOS 15 erforderlich. Bei Android entfällt im HDR-JPEG die nachträgliche EXIF-Kopie.
 
 ## Bilder
 
@@ -96,7 +105,7 @@ Du brauchst die Apple Command Line Tools (`xcode-select --install`) und Python 3
 git clone https://github.com/AWEplaysStuff/lichtwerk-atelier.git
 cd lichtwerk-atelier
 bash Atelier/build.sh
-open "Lichtwerk Atelier 2.app"
+open "Lichtwerk Atelier 2.2.app"
 ```
 
 ### Android
@@ -130,7 +139,7 @@ docs/             Anleitungen und Bilder
 
 ## Grenzen
 
-- HLG- und PQ-Videos werden nicht als HDR entwickelt.
+- Die Vorschau bleibt SDR. Die HDR-Wiedergabe hängt von Display und Galerie ab.
 - Auf Android entwickelt das System die DNG, nicht die RAW-Engine von macOS. Rauschminderung, RAW-Schärfe und Fotoabgleich gibt es dort nicht. Sehr große Fotos werden je nach Grafikchip verkleinert.
 - Die Mac-App ist nicht notarisiert, siehe Installation.
 

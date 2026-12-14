@@ -16,15 +16,16 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 enum class Output(val label: String) {
+    CAMERA("Kamera HDR · OPPO (Dolby Vision)"), CAMERA_HLG("Kamera HDR · HLG"),
     SDR("SDR"), CHAT("WhatsApp · SDR (H.264)"), HLG("HDR · HLG 10 Bit"), MOBILE("HDR · Handy (helleres HLG)"), DOLBY("Dolby Vision 8.4 · HLG"), PHOTO("Ultra HDR · JPEG");
 
-    val hdrMode get() = when (this) { MOBILE -> 2; DOLBY, HLG -> 1; else -> 0 }
+    val hdrMode get() = when (this) { CAMERA, CAMERA_HLG -> 3; MOBILE -> 2; DOLBY, HLG -> 1; else -> 0 }
     val mime get() = when (this) {
         CHAT -> MediaFormat.MIMETYPE_VIDEO_AVC
-        DOLBY -> MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION
+        CAMERA, DOLBY -> MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION
         else -> MediaFormat.MIMETYPE_VIDEO_HEVC
     }
-    val profile get() = if (this == DOLBY) Profile.DolbyVisionProfileDvheSt else Profile.HEVCProfileMain10
+    val profile get() = if (this == DOLBY || this == CAMERA) Profile.DolbyVisionProfileDvheSt else Profile.HEVCProfileMain10
 
     fun encoder(tenBit: Boolean, w: Int, h: Int): Pair<String, Int>? {
         require(tenBit || hdrMode == 0)
@@ -52,7 +53,7 @@ enum class Output(val label: String) {
                     f.getInteger(MediaFormat.KEY_COLOR_STANDARD, -1) == MediaFormat.COLOR_STANDARD_BT2020 &&
                     f.getInteger(MediaFormat.KEY_COLOR_TRANSFER, -1) == MediaFormat.COLOR_TRANSFER_HLG &&
                     f.getInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED) == MediaFormat.COLOR_RANGE_LIMITED
-            }) { "Encoder hat $label nicht korrekt geschrieben. " + if (this == DOLBY) "Bitte HDR · HLG wählen." else "Bitte SDR wählen." }
+            }) { "Encoder hat $label nicht korrekt geschrieben. " + if (this == DOLBY || this == CAMERA) "Bitte HDR · HLG wählen." else "Bitte SDR wählen." }
         } finally { ex.release() }
     }
 }

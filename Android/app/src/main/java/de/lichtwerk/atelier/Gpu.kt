@@ -322,7 +322,7 @@ class Develop(private val sh: Shaders, private val cat: Catalog) {
         run("show", w, h)
         G.glMemoryBarrier(G.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT or G.GL_TEXTURE_FETCH_BARRIER_BIT)
     }
-    fun finish(out: Int, bits: Int) { bind(7, out); run("finish", if (bits == 8) w / 4 else w / 2, h / 2) }
+    fun finish(out: Int, bits: Int, width: Int, height: Int) { bind(7, out); run("finish", if (bits == 8) width / 4 else width / 2, height / 2) }
     fun frameOut(out: Int) { bind(7, out); run("frameOut", w, h) }
     // Neutral render for split and "Neutral" share the buffers: call develop() again with other settings.
 

@@ -8,6 +8,7 @@ Ziehe Videos oder einen Ordner ins Fenster. Links wählst du den Clip, unten den
 
 Unter **Export** bleiben SDR und HDR getrennt wählbar. Die Vorschau zeigt SDR.
 
+- **Kamera HDR** erzeugt eine einzelne MP4 für Galerie und Versand. Wie bei der OPPO-Referenz bleiben die kodierte Auflösung und der Drehhinweis der Kamera erhalten. Das Profil verwendet 10-Bit-HEVC mit HLG und bei passendem Encoder Dolby Vision 8.4. Nur bei SDR und Log werden die Mitteltöne leicht angehoben. Die Darstellung nach einer Umwandlung durch einen Messenger hängt von dessen Verarbeitung ab.
 - **HDR · Handy** hebt die Mitteltöne an und speichert 10-Bit-HEVC mit BT.2020 und HLG ohne Dolby-Vision-Metadaten. Die Galerie bestimmt, wann das Display auf HDR umschaltet.
 - **Dolby Vision 8.4** nutzt HLG als Basissignal. Die Verfügbarkeit hängt vom Encoder ab. Die App rechnet HLG und PQ vor dem Look in den Arbeitsfarbraum um und erzeugt das HDR-Signal nach der Bearbeitung neu.
 - **WhatsApp · SDR** erzeugt eine H.264-Kopie in Rec.709 für die direkte Wiedergabe im Chat. Um HDR zu erhalten, die HDR-Datei als Dokument oder im ZIP-Archiv senden und in der Galerie öffnen.

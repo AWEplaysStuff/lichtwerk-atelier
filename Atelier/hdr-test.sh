@@ -2,7 +2,7 @@
 # Run after building the app. The test only creates files in a new temporary directory.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app="${ATELIER_OUTPUT:-Lichtwerk Atelier 2.2.app}/Contents/MacOS/Atelier"
+app="${ATELIER_OUTPUT:-Lichtwerk Atelier 2.3.app}/Contents/MacOS/Atelier"
 work="$(mktemp -d)"
 echo "$work"
 clip="${1:-$work/source.mp4}"
@@ -10,6 +10,7 @@ if [[ $# == 0 ]]; then
   ffmpeg -loglevel error -f lavfi -i testsrc2=size=1280x720:duration=3:rate=24 -c:v libx264 "$clip"
 fi
 ffmpeg -loglevel error -i "$clip" -frames:v 1 "$work/base.jpg"
+"$app" --bench "$clip" "$work/camera" "Goldene Stunde" 1 --camera
 "$app" --bench "$clip" "$work/mobile" "Goldene Stunde" 1 --mobile
 "$app" --bench "$clip" "$work/chat" "Goldene Stunde" 1 --chat
 "$app" --bench "$clip" "$work/video" "Goldene Stunde" 1 --hdr
@@ -25,6 +26,12 @@ def video(name):
     return streams[0]
 h = video('video-1.mp4')
 s = video('sdr-1.mov')
+camera = video('camera-1.mp4')
+assert camera['nb_frames']==h['nb_frames'] and camera['color_transfer']=='arib-std-b67'
+assert camera['profile']=='Main 10' and camera['color_primaries']=='bt2020'
+if any(d.get('dv_profile')==8 for d in camera.get('side_data_list',[])):
+    with (root/'camera-1.mp4').open('rb') as f:
+        assert b'dby1' in f.read(28)
 mobile = video('mobile-1.mp4')
 chat = video('chat-1.mp4')
 assert mobile['color_transfer']=='arib-std-b67' and mobile['profile']=='Main 10'

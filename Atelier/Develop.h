@@ -201,6 +201,7 @@ struct Develop {
     if(!rgb){
       if(CVPixelBufferGetPlaneCount(in)!=2)return nil;
       w=view?int(view.width):int(CVPixelBufferGetWidth(out));h=view?int(view.height):int(CVPixelBufferGetHeight(out));
+      if(P.hdrOutput==3 && P.swap)std::swap(w,h);
       if(w!=P.w||h!=P.h)shape(w,h);
       if(!img||!light||!turned||!grid||!camera||!look||!tabs)return nil;
       auto matrix=CVBufferGetAttachment(in,kCVImageBufferYCbCrMatrixKey,nullptr);
@@ -289,7 +290,7 @@ struct Develop {
     [c setTexture:oY atIndex:0];[c setTexture:oUV atIndex:1];
     if(result){[c setBuffer:result offset:0 atIndex:6];run(@"frameOut",w,h);}
     else if(view)run(@"show",w,h);
-    else run(@"finish",w/2,h/2);
+    else run(@"finish",oY.width/2,oY.height/2);
     [c endEncoding];
     [cb addCompletedHandler:^(id<MTLCommandBuffer>){release();}];
     if(!into)[cb commit];

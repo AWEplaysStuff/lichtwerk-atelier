@@ -10,7 +10,7 @@ clang -O1 -w -o "$work/gltest" "$here/gltest.c"; clang -O1 -w -o "$work/parity" 
 assets="$here/../app/src/main/assets"
 (cd "$work" && ./gltest "$assets/develop.comp")
 clip="${1:?Pfad zu einem Testclip angeben}"
-cp -R "$root/Lichtwerk Atelier 2.2.app" "$work/R.app"
+cp -R "$root/Lichtwerk Atelier 2.3.app" "$work/R.app"
 (cd "$root" && source Atelier/flags.sh && clang++ "${flags[@]}" "$here/ref.mm" obj/atelier.tables -o "$work/R.app/Contents/MacOS/ref")
 mkdir "$work/out"; "$work/R.app/Contents/MacOS/ref" "$clip" "$work/out" >/dev/null
 (cd "$work" && ./parity "$assets" out/*.bin)

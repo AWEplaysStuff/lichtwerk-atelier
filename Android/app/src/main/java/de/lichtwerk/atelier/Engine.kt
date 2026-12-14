@@ -32,7 +32,7 @@ class View(
 )
 
 interface Listener {
-    fun opened(name: String, video: Boolean, w: Int, h: Int, durationUs: Long, fps: Float, info: String, mode: Int)
+    fun opened(name: String, video: Boolean, w: Int, h: Int, durationUs: Long, fps: Float, info: String, mode: Int, rotation: Int = 0)
     fun position(us: Long, playing: Boolean)
     fun thumbs(images: List<Bitmap>)
     fun stats(text: String)
@@ -198,7 +198,7 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
                     seekTo(start)
                 }
                 check(hasFrame) { "Kein Videobild erhalten" }
-                main.post { ui.opened(name, true, c.ow, c.oh, c.durationUs, c.fps, listOf("", "HLG", "PQ")[c.hdrTransfer], mode) }
+                main.post { ui.opened(name, true, c.ow, c.oh, c.durationUs, c.fps, listOf("", "HLG", "PQ")[c.hdrTransfer], mode, c.rot) }
             }
             if (photo != null) draw()
             Log.i(TAG, "Erstes Bild nach ${SystemClock.elapsedRealtime() - began} ms")
@@ -393,7 +393,7 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
         val u = uri ?: return
         stopPlay()
         val e = view.edit.copy()
-        val name = displayName(ctx, u).substringBeforeLast('.') + " – " + cat.looks[e.look].name + (if (output == Output.CHAT) " Chat.mp4" else if (output == Output.MOBILE) " HLG.mp4" else if (hdr) " HDR.mp4" else ".mp4")
+        val name = displayName(ctx, u).substringBeforeLast('.') + " – " + cat.looks[e.look].name + (if (output.hdrMode == 3) " Kamera HDR.mp4" else if (output == Output.CHAT) " Chat.mp4" else if (output == Output.MOBILE) " HLG.mp4" else if (hdr) " HDR.mp4" else ".mp4")
         val started = System.nanoTime()
         var ok = false; var msg = ""
         val c = checkNotNull(clip)
@@ -418,7 +418,9 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
         val ax = MediaExtractor()
         var pfd: android.os.ParcelFileDescriptor? = null
         try {
-            val W = c.ow; val H = c.oh
+            val camera = output.hdrMode == 3
+            val W = if (camera) c.w else c.ow
+            val H = if (camera) c.h else c.oh
             if (8L * W * H > maxBlock) error("${W}×$H ist größer als ein GPU-Puffer (${maxBlock shr 20} MB)")
             var choice = if (output == Output.CHAT) null else output.encoder(true, W, H); var bits = 10
             if (choice == null && hdr) error("Kein passender 10-Bit-Encoder für ${output.label} bei ${W}×$H")
@@ -440,6 +442,7 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
             enc.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); enc.start()
             pfd = ctx.contentResolver.openFileDescriptor(out, "rw")!!
             muxer = MediaMuxer(pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            if (camera) muxer.setOrientationHint(c.rot)
             // The original sound, copied unchanged.
             ax.setDataSource(ctx, u, null)
             val at = (0 until ax.trackCount).firstOrNull { ax.getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith("audio/") }
@@ -501,7 +504,7 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
                     drain(false)
                 }
             }
-            ed.shape(W, H); ed.settings(e, W, H, 0, 0); ed.encoderLayout(bits, output)
+            ed.shape(c.ow, c.oh); ed.settings(e, c.ow, c.oh, 0, 0); ed.encoderLayout(bits, output)
             while (!cancel.get()) {
                 check(SystemClock.elapsedRealtime() - lastFrame < 12000) { "Videodecoder antwortet nicht" }
                 val fr = dec.next(50_000)
@@ -509,7 +512,7 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
                 dec.transfer(fr.first, es)
                 val time = (fr.second * c.fps / 1e6).roundToInt()
                 ed.source(es, time, 1f)
-                ed.develop(es); ed.finish(yuv[slot], bits)
+                ed.develop(es); ed.finish(yuv[slot], bits, W, H)
                 G.glMemoryBarrier(G.GL_BUFFER_UPDATE_BARRIER_BIT)
                 G.glFlush()
                 // Read the previous frame while the GPU works on this one.

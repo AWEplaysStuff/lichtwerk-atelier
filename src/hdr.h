@@ -12,7 +12,7 @@ inline float hlg(float x){
 }
 // Expand bright colours in display light. Preserve channel ratios and black.
 // 203 nit reference white, up to 4x at the peak on a 1000 nit HLG display.
-inline Pixel encode(Pixel c,bool mobile){
+inline Pixel encode(Pixel c,bool mobile,bool camera=false){
   Pixel d={pow(c.r,2.4f),pow(c.g,2.4f),pow(c.b,2.4f)};
   float x=peak(d);
   Pixel wide={.627404f*d.r+.329283f*d.g+.043313f*d.b,
@@ -21,6 +21,7 @@ inline Pixel encode(Pixel c,bool mobile){
   // Mobile HLG raises midtones by up to 0.8 stops, preserving black and peak.
   float gain=1.f+3.f*x*x;
   if(mobile)gain+=.8f*(1.f-x);
+  if(camera)gain+=.35f*(1.f-x); // modest lift for SDR/log only
   wide*=.203f*gain;
   wide*=pow(max(luma(wide),1e-10f),-1.f/6.f);  // inverse HLG OOTF, gamma 1.2
   return Pixel{hlg(wide.r),hlg(wide.g),hlg(wide.b)};

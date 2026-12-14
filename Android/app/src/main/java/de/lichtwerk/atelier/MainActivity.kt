@@ -792,6 +792,7 @@ class MainActivity : Activity(), Listener {
         val u = uri ?: return
         prefs.edit().putString("edit:$u", edit.toJson(posUs / 1e6).toString()).apply()
     }
+    private var frameRotation = 0
     private var frameWidth = 0
     private var frameHeight = 0
     private var selectedOutput = Output.SDR
@@ -800,6 +801,10 @@ class MainActivity : Activity(), Listener {
         if (playing) engine.pause()
         val formats = mutableListOf<Output>()
         if (video) {
+            val w = if (frameRotation % 180 == 0) frameWidth else frameHeight
+            val h = if (frameRotation % 180 == 0) frameHeight else frameWidth
+            if (Output.CAMERA.encoder(true, w, h) != null) formats.add(Output.CAMERA)
+            else if (Output.CAMERA_HLG.encoder(true, w, h) != null) formats.add(Output.CAMERA_HLG)
             if (Output.HLG.encoder(true, frameWidth, frameHeight) != null) {
                 formats.add(Output.MOBILE)
                 formats.add(Output.HLG)
@@ -834,7 +839,8 @@ class MainActivity : Activity(), Listener {
     }
 
     // ---------- engine callbacks (main thread)
-    override fun opened(name: String, video: Boolean, w: Int, h: Int, durationUs: Long, fps: Float, info: String, mode: Int) {
+    override fun opened(name: String, video: Boolean, w: Int, h: Int, durationUs: Long, fps: Float, info: String, mode: Int, rotation: Int) {
+        frameRotation = rotation
         frameWidth = w; frameHeight = h
         this.video = video; this.durationUs = durationUs; this.fps = fps
         edit.mode = mode; loaded = true

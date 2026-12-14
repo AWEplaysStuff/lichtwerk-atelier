@@ -131,7 +131,7 @@ int main(int argc,char**argv){
     if(Pm.film){if(Pm.bloom||Pm.depth)run("scene",w,h); if(Pm.halo||Pm.crisp)blur(light,kHalo);}
     glBindBufferBase(SSBO,0,pb);glBindBufferBase(SSBO,3,img);glBindBufferBase(SSBO,4,light);glBindBufferBase(SSBO,5,tb);
     long ob=(long)w*h*3; U out=buf(ob,0); glBindBufferBase(SSBO,7,out);
-    run("finish",w/2,h/2);
+    if(Pm.hdrOutput==3)run("finish",cw/2,ch/2);else run("finish",w/2,h/2);
     unsigned short*m=map(out,ob);
     long worstC=0,worstM=0,offC=0,hist[8]={0};
     for(long i=0;i<(long)w*h*3/2;i++){

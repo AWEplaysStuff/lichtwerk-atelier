@@ -25,9 +25,9 @@
   choice.messageText=@"Dynamikumfang wählen";
   NSMutableArray *details=[NSMutableArray array];
   NSPopUpButton *formats=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(0,0,320,28) pullsDown:NO];
-  [formats addItemsWithTitles:videos?@[@"HDR · Dolby Vision / HLG",@"HDR · Handy (helleres HLG)",@"WhatsApp · SDR (H.264)",@"SDR · HEVC 10 Bit"]:@[@"HDR · JPEG",@"SDR"]];
+  [formats addItemsWithTitles:videos?@[@"Kamera HDR · OPPO",@"HDR · Dolby Vision / HLG",@"HDR · Handy (helleres HLG)",@"WhatsApp · SDR (H.264)",@"SDR · HEVC 10 Bit"]:@[@"HDR · JPEG",@"SDR"]];
   choice.accessoryView=formats;
-  if(videos)[details addObject:@"Handy hebt die Mitteltöne an. Für den WhatsApp-Chat gibt es eine SDR-Kopie. Für HDR das Original als Dokument senden."];
+  if(videos)[details addObject:@"Kamera HDR speichert eine MP4 mit HLG und, wenn verfügbar, Dolby Vision 8.4. Die Ausrichtung folgt der Kamera. Apps können beim Teilen neu kodieren."];
   if(photos)[details addObject:@"Fotos erhalten bei HDR eine Helligkeitskarte im JPEG."];
   [details addObject:@"Die Vorschau zeigt SDR."];
   choice.informativeText=[details componentsJoinedByString:@"\n\n"];
@@ -35,8 +35,8 @@
   [choice addButtonWithTitle:@"Abbrechen"];
   if([choice runModal]!=NSAlertFirstButtonReturn)return;
   int index=int(formats.indexOfSelectedItem);
-  bool hdrOutput=index==0||(videos&&index==1),share=videos&&index==2;
-  for(auto &j:jobs){j.hdrOutput=hdrOutput?index+1:0;j.share=share&&!isPhoto(j.source);}
+  bool hdrOutput=index==0||(videos&&index<=2),share=videos&&index==3;
+  for(auto &j:jobs){j.hdrOutput=hdrOutput?(index==0&&videos?3:index==2?2:1):0;j.share=share&&!isPhoto(j.source);}
   NSURL *dest;
   if(all){
     auto panel=[NSOpenPanel openPanel];

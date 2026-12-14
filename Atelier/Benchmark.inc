@@ -6,7 +6,8 @@ static int bench(NSArray<NSString*> *args){
   if(idx>=catalog.count)return 3;
   Job j{file,Edit(),true,1};j.edit.choose(int(idx));
   if(args.count>6 && ![args[6] isEqual:@"--hdr"])j.edit.v[Depth]=[args[6] floatValue];  // optional Lokaler Kontrast
-  j.hdrOutput=[args containsObject:@"--mobile"]?2:[args containsObject:@"--hdr"];
+  if([args containsObject:@"--neutral"])j.edit=plain(2);
+  j.hdrOutput=[args containsObject:@"--camera"]?3:[args containsObject:@"--mobile"]?2:[args containsObject:@"--hdr"];
   j.share=[args containsObject:@"--chat"];
   atomic_bool stop=false;
   for(int n=1;n<=[args[5] intValue];n++)@autoreleasepool{

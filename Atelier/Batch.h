@@ -8,12 +8,12 @@ struct Job {
   Edit edit;
   bool automatic;
   double cost;
-  int hdrOutput=0; // 0 SDR, 1 Dolby Vision with HLG base, 2 brighter HLG
+  int hdrOutput=0; // 0 SDR, 1 Dolby Vision with HLG base, 2 brighter HLG, 3 camera layout
   bool share=false;
 };
 inline S outputName(const Job &j){
   return [NSString stringWithFormat:@"%@ – %@%@",j.source.lastPathComponent.stringByDeletingPathExtension,
-           catalog[j.edit.look][@"name"],j.share?@" Chat":j.hdrOutput==2?@" HLG":j.hdrOutput?@" HDR":@""];
+           catalog[j.edit.look][@"name"],j.hdrOutput==3?@" Kamera HDR":j.share?@" Chat":j.hdrOutput==2?@" HLG":j.hdrOutput?@" HDR":@""];
 }
 inline NSURL *freshPath(NSURL *folder,S stem,S ext=@"mov") {
   for(int n=1;;n++){

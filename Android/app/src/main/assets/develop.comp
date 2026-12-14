@@ -64,6 +64,7 @@ vec3 encodeHDR(vec3 c){
               .016391*d.r+.088013*d.g+.895596*d.b);
   float gain=1.+3.*x*x;
   if(p.hdrOutput==2)gain+=.8*(1.-x);
+  if(p.hdrOutput==3 && p.hdrTransfer==0)gain+=.35*(1.-x);
   wide*=.203*gain;
   wide*=pow(max(luma(wide),1e-10),-1./6.);  // inverse HLG OOTF, gamma 1.2
   return vec3(hlg(wide.r),hlg(wide.g),hlg(wide.b));
@@ -489,8 +490,9 @@ layout(std430,binding=7) writeonly buffer Yuv { uint yuv[]; };
 void main(){
   uvec2 block=gl_GlobalInvocationID.xy;
   uint bw=p.nv12==8?4u:2u;  // nv12 holds the encoder's bit depth
-  if(block.x*bw>=uint(p.w)||block.y*2u>=uint(p.h))return;
-  uint W=uint(p.w),H=uint(p.h);
+  bool swapAxes=p.hdrOutput==3 && p.swap!=0;
+  uint W=uint(swapAxes?p.h:p.w),H=uint(swapAxes?p.w:p.h);
+  if(block.x*bw>=W||block.y*2u>=H)return;
   if(p.nv12==8){
     vec3 mean[2];mean[0]=vec3(0);mean[1]=vec3(0);
     for(uint j=0u;j<2u;j++){
@@ -517,7 +519,12 @@ void main(){
       uint row=block.y*2u+j,word=0u;
       for(uint i=0u;i<2u;i++){
         uint x=block.x*2u+i;
-        vec3 c=limit(outputAt(x,row));
+        uvec2 xy=swapAxes?uvec2(row,x):uvec2(x,row);
+        if(p.hdrOutput==3){
+          if(p.flipX!=0)xy.x=uint(p.w)-1u-xy.x;
+          if(p.flipY!=0)xy.y=uint(p.h)-1u-xy.y;
+        }
+        vec3 c=limit(outputAt(xy.x,xy.y));
         if(p.hdrOutput!=0)c=encodeHDR(c);
         mean+=c*.25;
         word|=uint(int(64.5+876.*(p.hdrOutput!=0?luma(c):yof(c)))<<6)<<(16u*i);

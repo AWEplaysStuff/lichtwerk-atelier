@@ -68,7 +68,7 @@ inline shared_ptr<Preview> unpack(LW::Movie &m, CMSampleBufferRef s) {
     return p;
 }
 
-inline bool pack(const Frame &f, CVPixelBufferRef buf,int w,int h,int hdrOutput=0) {
+inline bool pack(const Frame &f, CVPixelBufferRef buf,int w,int h,int hdrOutput=0,bool cameraLift=false) {
   if (!buf || f.size()!=size_t(w)*h || CVPixelBufferLockBaseAddress(buf,0)) return false;
   auto luma = (uint16_t *)CVPixelBufferGetBaseAddressOfPlane(buf,0);
   auto uv = (uint16_t *)CVPixelBufferGetBaseAddressOfPlane(buf,1);
@@ -81,7 +81,7 @@ inline bool pack(const Frame &f, CVPixelBufferRef buf,int w,int h,int hdrOutput=
       for (int j=0;j<2;j++) {
         for (int i=0;i<2;i++) {
           C c=limit(f[(y+j)*w+x+i]);
-          if(hdrOutput)c=hdr::encode(c,hdrOutput==2);
+          if(hdrOutput)c=hdr::encode(c,hdrOutput==2,cameraLift);
           mean+=c*.25f;
           luma[(y+j)*ys+x+i]=int(64.5f+876*(hdrOutput?hdr::luma(c):yof(c)))<<6;
         }
@@ -102,6 +102,24 @@ struct Scratch {
 inline NSString *reason(NSError *e, NSString *fallback) {
   return e ? [NSString stringWithFormat:@"%@  %@ (%ld)",fallback,e.localizedDescription,
                         (long)e.code] : fallback;
+}
+// Apple's MP4 has three compatible-brand slots. Reuse mp41 only if the
+// encoded track actually carries a Dolby Vision 8.4 configuration.
+inline bool cameraBrand(NSURL *url){
+  auto track=[[AVURLAsset URLAssetWithURL:url options:nil] tracksWithMediaType:AVMediaTypeVideo].firstObject;
+  auto desc=(__bridge CMFormatDescriptionRef)track.formatDescriptions.firstObject;
+  if(!desc)return false;
+  NSDictionary *atoms=(__bridge NSDictionary *)CMFormatDescriptionGetExtension(desc,kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms);
+  NSData *config=atoms[@"dvvC"];
+  if(config.length<5)return true;
+  auto d=(const uint8_t *)config.bytes;
+  if((d[2]>>1)!=8 || (d[3]&5)!=5 || (d[4]>>4)!=4)return true;
+  auto file=[NSFileHandle fileHandleForUpdatingURL:url error:nil];
+  NSData *header=[file readDataUpToLength:28 error:nil];
+  if(header.length!=28)return false;
+  auto h=(const char *)header.bytes;
+  if(memcmp(h,"\0\0\0\034ftypmp42",12)||memcmp(h+16,"isommp41mp42",12))return true;
+  return [file seekToOffset:20 error:nil] && [file writeData:[NSData dataWithBytes:"mp42dby1" length:8] error:nil] && [file closeAndReturnError:nil];
 }
 // Run off the main thread. Source and target must be different, and target
 // must be new. Only publish the temporary file after successful finalization.
@@ -141,6 +159,9 @@ inline NSString *writeMovie(NSURL *source, NSURL *target, Render render, Progres
         [NSString stringWithFormat:@".%@.%@",NSUUID.UUID.UUIDString,mp4?@"mp4":@"mov"]]};
     AVAssetWriter *writer=[[AVAssetWriter alloc] initWithURL:tmp.url fileType:(mp4?AVFileTypeMPEG4:AVFileTypeQuickTimeMovie) error:&err];
     if (!writer) return reason(err,@"Kein Schreibzugriff.");
+    bool camera=hdrOutput==3;
+    bool swapAxes=camera && fabs(track.preferredTransform.b)>.5;
+    int codedW=swapAxes?h:w,codedH=swapAxes?w:h;
     bool share=mp4&&!hdrOutput;
     writer.shouldOptimizeForNetworkUse=mp4;
     writer.movieTimeScale=600000;
@@ -148,16 +169,21 @@ inline NSString *writeMovie(NSURL *source, NSURL *target, Render render, Progres
           AVVideoAverageBitRateKey:@(int(clamp(w*double(h)*m.fps*.24,6000000.,120000000.))),
           // The media engine is the export's bottleneck once frames come from the GPU.
           @"PrioritizeEncodingSpeedOverQuality":@YES} mutableCopy];
+    if(camera){
+      double rate=track.estimatedDataRate;
+      if(rate>0)compression[AVVideoAverageBitRateKey]=@(int(clamp(rate,w*double(h)*m.fps*.18,200000000.)));
+      [compression removeObjectForKey:@"PrioritizeEncodingSpeedOverQuality"];
+    }
     if(share){
       compression[AVVideoProfileLevelKey]=AVVideoProfileLevelH264HighAutoLevel;
       [compression removeObjectForKey:@"PrioritizeEncodingSpeedOverQuality"];
     }
     if(hdrOutput){
-      compression[AVVideoExpectedSourceFrameRateKey]=@(m.fps);
+      compression[AVVideoExpectedSourceFrameRateKey]=@(camera?round(m.fps):m.fps);
       compression[(id)kVTCompressionPropertyKey_HDRMetadataInsertionMode]=(id)(hdrOutput==2?kVTHDRMetadataInsertionMode_None:kVTHDRMetadataInsertionMode_Auto);
       compression[(id)kVTCompressionPropertyKey_PreserveDynamicHDRMetadata]=@NO;
     }
-    auto settings=@{AVVideoCodecKey:share?AVVideoCodecTypeH264:AVVideoCodecTypeHEVC, AVVideoWidthKey:@(w), AVVideoHeightKey:@(h),
+    auto settings=@{AVVideoCodecKey:share?AVVideoCodecTypeH264:AVVideoCodecTypeHEVC, AVVideoWidthKey:@(codedW), AVVideoHeightKey:@(codedH),
         AVVideoCompressionPropertiesKey:compression,
         AVVideoColorPropertiesKey:@{AVVideoColorPrimariesKey:hdrOutput?AVVideoColorPrimaries_ITU_R_2020:AVVideoColorPrimaries_ITU_R_709_2,
           AVVideoTransferFunctionKey:hdrOutput?AVVideoTransferFunction_ITU_R_2100_HLG:AVVideoTransferFunction_ITU_R_709_2,
@@ -165,10 +191,11 @@ inline NSString *writeMovie(NSURL *source, NSURL *target, Render render, Progres
     if (![writer canApplyOutputSettings:settings forMediaType:AVMediaTypeVideo])
       return share?@"H.264 ist für dieses Format nicht verfügbar.":@"HEVC Main 10 ist für dieses Format nicht verfügbar.";
     AVAssetWriterInput *video=[AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
+    if(camera)video.transform=track.preferredTransform;
     video.mediaTimeScale=track.naturalTimeScale;
     auto adaptor=[AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:video
         sourcePixelBufferAttributes:@{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange),
-          (id)kCVPixelBufferWidthKey:@(w),(id)kCVPixelBufferHeightKey:@(h),
+          (id)kCVPixelBufferWidthKey:@(codedW),(id)kCVPixelBufferHeightKey:@(codedH),
           (id)kCVPixelBufferIOSurfacePropertiesKey:@{},(id)kCVPixelBufferMetalCompatibilityKey:@YES}];
     if (![writer canAddInput:video]) return @"Videoencoder nicht verfügbar.";
     [writer addInput:video];
@@ -278,10 +305,23 @@ inline NSString *writeMovie(NSURL *source, NSURL *target, Render render, Progres
         }
         if (p && video.readyForMoreMediaData) {
           Frame f=render(*p);
+          if(camera){
+            auto t=track.preferredTransform;
+            Frame raw(f.size());
+            parallel(codedH,[&](int y){
+              for(int x=0;x<codedW;x++){
+                int a=swapAxes?y:x,b=swapAxes?x:y;
+                if((swapAxes?t.c:t.a)<0)a=w-1-a;
+                if((swapAxes?t.b:t.d)<0)b=h-1-b;
+                raw[y*codedW+x]=f[b*w+a];
+              }
+            });
+            f.swap(raw);
+          }
           CVPixelBufferRef b=nullptr;
           bool ok=adaptor.pixelBufferPool &&
               CVPixelBufferPoolCreatePixelBuffer(nullptr,adaptor.pixelBufferPool,&b)==kCVReturnSuccess &&
-              pack(f,b,w,h,hdrOutput) && append(b,pts);
+              pack(f,b,codedW,codedH,hdrOutput,camera&&!m.hdrTransfer) && append(b,pts);
           if (b) CVPixelBufferRelease(b);
           if (!ok) {failure=reason(writer.error,@"Bild konnte nicht encodiert werden.");break;}
           done=clamp((CMTimeGetSeconds(pts)-m.start)/m.duration,0.,.995);
@@ -312,6 +352,7 @@ inline NSString *writeMovie(NSURL *source, NSURL *target, Render render, Progres
     dispatch_semaphore_wait(sem,DISPATCH_TIME_FOREVER);
     if (writer.status!=AVAssetWriterStatusCompleted) return reason(writer.error,@"Export unvollständig.");
     if (!progress(.999)) return @"Export abgebrochen.";
+    if(camera && !cameraBrand(tmp.url))return @"MP4-Kennzeichnung konnte nicht geschrieben werden.";
     if (![fm moveItemAtURL:tmp.url toURL:target error:&err]) return reason(err,@"Speichern fehlgeschlagen.");
     progress(1);
     return nil;

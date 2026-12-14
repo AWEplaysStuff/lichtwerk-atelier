@@ -30,7 +30,7 @@ class DeviceCheck : Instrumentation(), Listener {
         engine.set(View(edit))
         engine.open(uri, edit, 0.0)
     }
-    override fun opened(name: String, video: Boolean, w: Int, h: Int, durationUs: Long, fps: Float, info: String, mode: Int) {
+    override fun opened(name: String, video: Boolean, w: Int, h: Int, durationUs: Long, fps: Float, info: String, mode: Int, rotation: Int) {
         Log.i(TAG, "Check $w × $h $fps fps, mode=$mode look=${edit.look} ${edit.v.toList()}")
         if (args.containsKey("play")) { engine.mute(true); engine.play() }
         else engine.export(args.getString("output")?.let { Output.valueOf(it) } ?: Output.SDR)

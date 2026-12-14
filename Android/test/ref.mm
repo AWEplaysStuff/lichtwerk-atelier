@@ -17,6 +17,7 @@ int main(int argc,char **argv){ @autoreleasepool {
   auto look=[&](NSString *name){return (int)[[catalog valueForKey:@"name"] indexOfObject:name];};
   struct Case { const char *name; int look; vector<pair<int,float>> set; };
   vector<Case> cases={
+    {"camera",look(@"Goldene Stunde"),{}},
     {"mobile",look(@"Goldene Stunde"),{}},
     {"hdr",look(@"Goldene Stunde"),{}},
     {"goldene",look(@"Goldene Stunde"),{}},
@@ -38,10 +39,22 @@ int main(int argc,char **argv){ @autoreleasepool {
     auto p=unpack(m,s);
     NSDictionary *attrs=@{(id)kCVPixelBufferIOSurfacePropertiesKey:@{},(id)kCVPixelBufferMetalCompatibilityKey:@YES};
     CVPixelBufferRef a=nullptr,b=nullptr;
-    CVPixelBufferCreate(nullptr,p->w,p->h,kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,(__bridge CFDictionaryRef)attrs,&a);
-    CVPixelBufferCreate(nullptr,p->w,p->h,kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,(__bridge CFDictionaryRef)attrs,&b);
-    d->P.hdrOutput=!strcmp(k.name,"mobile")?2:!strcmp(k.name,"hdr");
-    pack(e.render(*p),a,p->w,p->h,d->P.hdrOutput);
+    bool camera=!strcmp(k.name,"camera");
+    int w=camera&&d->P.swap?p->h:p->w,h=camera&&d->P.swap?p->w:p->h;
+    CVPixelBufferCreate(nullptr,w,h,kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,(__bridge CFDictionaryRef)attrs,&a);
+    CVPixelBufferCreate(nullptr,w,h,kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,(__bridge CFDictionaryRef)attrs,&b);
+    d->P.hdrOutput=camera?3:!strcmp(k.name,"mobile")?2:!strcmp(k.name,"hdr");
+    auto frame=e.render(*p);
+    if(camera){
+      auto oriented=frame;
+      for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+        int i=d->P.swap?y:x,j=d->P.swap?x:y;
+        if(d->P.flipX)i=p->w-1-i;
+        if(d->P.flipY)j=p->h-1-j;
+        frame[y*w+x]=oriented[j*p->w+i];
+      }
+    }
+    pack(frame,a,w,h,d->P.hdrOutput,camera&&!m.hdrTransfer);
     [d->frame(CMSampleBufferGetImageBuffer(s),b,p->time) waitUntilCompleted];
     auto in=CMSampleBufferGetImageBuffer(s);
     FILE *f=fopen([dir stringByAppendingFormat:@"/%s.bin",k.name].UTF8String,"wb");

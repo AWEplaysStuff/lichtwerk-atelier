@@ -347,12 +347,18 @@ inline float3 output(constant Params &p,device const float4 *img,device const ha
 kernel void finish(constant Params &p [[buffer(0)]],device const float4 *img [[buffer(1)]],device const half4 *light [[buffer(2)]],
                    device const float *tabs [[buffer(3)]],texture2d<ushort,access::write> Y [[texture(0)]],
                    texture2d<ushort,access::write> UV [[texture(1)]],uint2 block [[thread_position_in_grid]]){
-  if(block.x*2>=uint(p.w)||block.y*2>=uint(p.h))return;
+  if(block.x*2>=Y.get_width()||block.y*2>=Y.get_height())return;
   float3 mean=0;
   for(uint j=0;j<2;j++)for(uint i=0;i<2;i++){
     uint x=block.x*2+i,row=block.y*2+j;
-    float3 f=output(p,img,light,tabs,x,row);
-    float3 c=p.hdrOutput?hdr::encode(limit(f),p.hdrOutput==2):limit(f);
+    uint2 xy=uint2(x,row);
+    if(p.hdrOutput==3){
+      if(p.swap)xy=xy.yx;
+      if(p.flipX)xy.x=p.w-1-xy.x;
+      if(p.flipY)xy.y=p.h-1-xy.y;
+    }
+    float3 f=output(p,img,light,tabs,xy.x,xy.y);
+    float3 c=p.hdrOutput?hdr::encode(limit(f),p.hdrOutput==2,p.hdrOutput==3 && !p.hdrTransfer):limit(f);
     mean+=c*.25f;
     Y.write(ushort(int(64.5f+876*(p.hdrOutput?hdr::luma(c):yof(c)))<<6),uint2(x,row));
   }

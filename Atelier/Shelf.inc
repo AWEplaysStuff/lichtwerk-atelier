@@ -1,6 +1,6 @@
 // The clip view owns the scrolling offset and momentum. Keep the inspector and
 // viewer outside its layer tree, so scrolling never requests a video render.
-static constexpr double pitch=150, inset=16;
+static constexpr double inset=16;
 @interface LookRail : NSScrollView { int axis; }
 -(void)advance:(double)dx;
 @end
@@ -21,7 +21,6 @@ static constexpr double pitch=150, inset=16;
     // Consume every device delta exactly once. AppKit supplies the
     // deceleration as separate momentum events after the fingers lift.
     [self advance:axis==2?-e.scrollingDeltaY:-e.scrollingDeltaX];
-    if(e.phase==NSEventPhaseBegan)[self flashScrollers];
     return;
   }
   // Pixel events without gesture phases (including third-party drivers)
@@ -33,17 +32,18 @@ static constexpr double pitch=150, inset=16;
 
 @interface LookStrip : NSView
 @property(nonatomic,weak) AtelierView *owner;
+@property(nonatomic) double pitch;
 @property(nonatomic) int first,count,highlight;
 -(void)reveal:(int)idx;
 @end
 @implementation LookStrip
 -(BOOL)isFlipped{return YES;}
 -(R)card:(int)idx {
-  return {inset+pitch*(idx-_first),6,pitch-12,74};
+  return {inset+_pitch*(idx-_first),6,_pitch-12,74};
 }
 -(int)indexAt:(NSPoint)pt {
   if(pt.x<inset||pt.y<3||pt.y>106)return -1;
-  int i=int((pt.x-inset)/pitch)+_first;
+  int i=int((pt.x-inset)/_pitch)+_first;
   if(i>=_first+_count||pt.x>NSMaxX([self card:i]))return -1;
   return i;
 }
@@ -70,10 +70,6 @@ static constexpr double pitch=150, inset=16;
     box(r,control,7);picture(root->tiles[i],r,7);
     bool active=root->edit.look==i;
     if(active||_highlight==i)strokeBox(NSInsetRect(r,-2,-2),active?key:sub,9,active?2:1);
-    if(active){
-      box({r.origin.x+7,r.origin.y+7,19,19},key,10);
-      icon(@"checkmark",r.origin.x+16.5,r.origin.y+16.5,10,bg);
-    }
     text(catalog[i][@"name"],{r.origin.x,84,r.size.width,20},12.4,active?key:ink,active?.35:.18);
   }
 }

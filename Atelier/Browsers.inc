@@ -59,17 +59,22 @@
   if(extent>area.size.height)box({w-5,area.origin.y+area.size.height*clipOffset/extent,3,area.size.height*area.size.height/extent},0x494b51,2);
 }
 -(void)looksAt:(double)x width:(double)w height:(double)h {
-  box({x,h-159,w,159},panel);box({x,h-159,w,1},border);
-  text(@"Looks",{x+16,h-149,68,26},15,ink,.34);
+  double height=hideLooks?44:159;
+  lookArea={x,h-height,w,height};
+  box(lookArea,panel);box({x,h-height,w,1},border);
+  B(@"Looks",hideLooks?@"chevron.up":@"chevron.down",x+2,h-height+9,78,28,ToggleLooks,0);
+  railView.hidden=exporting||hideLooks;
+  if(hideLooks)return;
   B(@"Alle",nil,x+81,h-149,47,26,AllLooks,group==0?3:0);
   B(@"Stimmungen",nil,x+131,h-149,106,26,Mood,group==1?3:0);
   B(@"Filmprofile",nil,x+240,h-149,89,26,Film,group==2?3:0);
   int start=group==2?8:0,n=group==0?18:group==1?8:10;
-  lookArea={x,h-159,w,159};
-  railView.hidden=exporting;
+  double usable=w-2*inset+12;
+  double pitch=usable/max(1.,round(usable/150.));
   R bounds={x,h-115,w,115};
   if(!NSEqualRects(railView.frame,bounds))railView.frame=bounds;
-  if(shelf.first!=start||shelf.count!=n){
+  if(shelf.first!=start||shelf.count!=n||shelf.pitch!=pitch){
+    shelf.pitch=pitch;
     shelf.first=start;shelf.count=n;
     shelf.frame={0,0,2*inset+pitch*n-12,107};
     shelf.needsDisplay=YES;
@@ -81,10 +86,6 @@
   }
   double offset=clamp(railView.contentView.bounds.origin.x,0.,max(0.,shelf.frame.size.width-w));
   arrowFlags=(offset>1?1:0)|(offset+w<shelf.frame.size.width-1?2:0);
-  visibleStart=max(0,int(floor((offset+2)/pitch)));
-  visibleEnd=min(n,int(ceil((offset+w-2*inset)/pitch)));
-  text([NSString stringWithFormat:@"%d – %d / %d",visibleStart+1,visibleEnd,n],
-       {x+w-158,h-149,78,26},11,sub,.23,NSTextAlignmentRight,true);
   B(nil,@"chevron.left",x+w-69,h-150,26,28,PrevPage,offset>1?1:4);
   B(nil,@"chevron.right",x+w-39,h-150,26,28,NextPage,offset+w<shelf.frame.size.width-1?1:4);
 }
@@ -93,7 +94,6 @@
   if(railView.hidden)return;
   double x=railView.contentView.bounds.origin.x,w=railView.contentSize.width;
   int flags=(x>1?1:0)|(x+w<shelf.frame.size.width-1?2:0);
-  if(flags==arrowFlags && max(0,int(floor((x+2)/pitch)))==visibleStart &&
-     min(shelf.count,int(ceil((x+w-2*inset)/pitch)))==visibleEnd)return;
+  if(flags==arrowFlags)return;
   [self setNeedsDisplayInRect:{NSMaxX(lookArea)-160,NSMinY(lookArea),160,42}];
 }

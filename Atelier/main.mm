@@ -16,8 +16,8 @@ using namespace atelier;
   int priorHit;
   LookRail *railView;
   LookStrip *shelf;
-  int drawnLook,drawnTick,visibleStart,visibleEnd,arrowFlags;
-  bool resetRail;
+  int drawnLook,drawnTick,arrowFlags;
+  bool resetRail,hideLooks;
   Edit clipboard,previous;
   double clipOffset,rowHeight;
   R mediaArea,lookArea;
@@ -48,6 +48,8 @@ using namespace atelier;
   double pos,origin;
   S status;
   shared_ptr<atomic_bool> cancelled;
+  StillScreen stillScreen;
+  PlayerScreen *overlay;
   shared_ptr<atelier::Player> player;  // GPU playback, while running
   bool noGPU,synced;
   shared_ptr<Develop> stills[2];
@@ -68,6 +70,7 @@ using namespace atelier;
 -(void)thumbnails;
 -(void)stop;
 -(void)retire;
+-(void)drawOverlay;
 -(void)openProject:(S)name;
 -(void)toggleMarks:(NSArray<NSURL *> *)list;
 -(NSMenu *)clipMenu:(int)row;
@@ -85,6 +88,16 @@ using namespace atelier;
 -(NSMenu *)projectMenu;
 @end
 #include "Shelf.inc"
+@interface ViewerOverlay : PlayerScreen
+@end
+@implementation ViewerOverlay
+-(void)drawRect:(R)dirty {
+  NSAffineTransform *transform=[NSAffineTransform transform];
+  [transform translateXBy:-self.frame.origin.x yBy:-self.frame.origin.y];
+  [transform concat];
+  [(AtelierView *)self.superview drawOverlay];
+}
+@end
 @implementation AtelierView
 -(BOOL)isFlipped{return YES;}
 -(BOOL)acceptsFirstResponder{return YES;}
@@ -105,13 +118,16 @@ using namespace atelier;
     shelf.owner=self;shelf.highlight=-1;drawnLook=-1;
     railView=[[LookRail alloc] initWithFrame:{0,0,1,112}];
     railView.hidden=YES;railView.drawsBackground=NO;
-    railView.hasHorizontalScroller=YES;railView.scrollerStyle=NSScrollerStyleOverlay;
+    railView.hasHorizontalScroller=NO;
     railView.verticalScrollElasticity=NSScrollElasticityNone;
     railView.horizontalScrollElasticity=NSScrollElasticityAutomatic;
     railView.documentView=shelf;
     railView.contentView.postsBoundsChangedNotifications=YES;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(railChanged:) name:NSViewBoundsDidChangeNotification object:railView.contentView];
     [self addSubview:railView];
+    stillScreen.attach(self);
+    overlay=[[ViewerOverlay alloc] initWithFrame:NSZeroRect];
+    [self addSubview:overlay];
     [self registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
   }
   return self;
@@ -137,6 +153,38 @@ using namespace atelier;
   }else if(symbol)icon(symbol,x,y,14,fg);
   else text(label,r,12.5,fg,.24,NSTextAlignmentCenter);
 }
+-(void)windowDidChangeScreen:(NSNotification *)note {self.needsDisplay=YES;}
+-(void)drawOverlay {
+  R r=displayRect;
+  double iw=r.size.width,ih=r.size.height,mid=NSMidX(canvas);
+  [NSGraphicsContext saveGraphicsState];
+  [path(viewer,5) addClip];
+  if(compare==1){
+    double x=viewer.origin.x+split*viewer.size.width;
+    box({x-1,viewer.origin.y,2,viewer.size.height},ink);
+    box({x-15,NSMidY(viewer)-15,30,30},ink,15);
+    icon(@"arrow.left.and.right",x,NSMidY(viewer),13,bg);
+    for(int j=0;j<2;j++){
+      R tag={j?NSMaxX(viewer)-160:viewer.origin.x+12,viewer.origin.y+12,148,26};
+      if(viewer.size.width<330)break;
+      box(tag,bg,6,.82);
+      text(j?[NSString stringWithFormat:@"B   %@",catalog[edit.look][@"name"]]:@"A   Neutral",tag,12,ink,.26,NSTextAlignmentCenter);
+    }
+  }
+  [NSGraphicsContext restoreGraphicsState];
+  if(loupe&&customSpot&&(tab==2||tab==3)){
+    double u=r.origin.x+spot.x*iw,v=r.origin.y+spot.y*ih;
+    if(NSPointInRect(NSPoint{u,v},viewer)){
+      strokeBox({u-11,v-11,22,22},bg,11,3);
+      strokeBox({u-11,v-11,22,22},key,11,1.5);
+    }
+  }
+  if(status||loading||bypass){
+    R msg={mid-183,NSMaxY(viewer)-44,366,32};
+    box(msg,bg,8,.95);
+    text(loading?@"Wird geöffnet …":bypass?@"Effekt ausgeblendet   ·   ⌥ loslassen":status,msg,13,ink,.25,NSTextAlignmentCenter);
+  }
+}
 #define B(label,sym,x,y,w,h,act,sty) [self button:label symbol:sym rect:NSMakeRect(x,y,w,h) action:(act) style:(sty)]
 #include "Inspector.inc"
 #include "Browsers.inc"
@@ -153,6 +201,7 @@ using namespace atelier;
   B(@"Öffnen",@"folder",212,13,90,32,Open,1);
   if(image) B(nil,@"sidebar.left",316,13,34,32,HideClips,hideClips?0:1);
   if (!image) {
+    stillScreen.screen.hidden=YES;overlay.hidden=YES;
     double x=w/2,y=h*.49;
     box({x-328,y-186,656,372},panel,24);
     strokeBox({x-328,y-186,656,372},border,24);
@@ -199,7 +248,8 @@ using namespace atelier;
   }
   B(@"Grau",nil,left-153,73,55,30,BW,mono?3:0);
   B(zoom?@"Einpassen":@"1 : 1",nil,left-94,73,72,30,Zoom,zoom?3:0);
-  canvas={rail+14,113,width-28,h-380};
+  double bottom=h+(hideLooks?115:0);
+  canvas={rail+14,113,width-28,bottom-380};
   double scale=zoom?1./max(1.,self.window.backingScaleFactor):
       min(canvas.size.width/source->w,canvas.size.height/source->h);
   double iw=source->w*scale,ih=source->h*scale;
@@ -210,46 +260,35 @@ using namespace atelier;
   [NSGraphicsContext saveGraphicsState];
   [path(viewer,5) addClip];
   if(player)[self placePlayer:r];
-  else picture(peek || compare==2?image->before:image->after,r);
+  bool waiting=!player||!player->hasPresented;
+  if(player&&!waiting&&retired)[self retire];
+  bool hdr=player?player->edr:edrAvailable(self)&&image->hdrAfter&&image->hdrBefore;
+  bool extended=hdr && !exporting && waiting;
+  bool neutral=peek||compare==2;
+  stillScreen.show(viewer,r,extended?(neutral?image->hdrBefore:image->hdrAfter):nil,
+                   extended&&compare==1?image->hdrBefore:nil,split);
+  if(waiting&&!extended)picture(neutral?image->before:image->after,r);
   if(!zoom && compare==0)[self hit:Peek rect:viewer];
   if(zoom)[self hit:Pan rect:viewer];
   if(compare==1){
     double x=viewer.origin.x+split*viewer.size.width;
     [NSGraphicsContext saveGraphicsState];
     NSRectClip({viewer.origin.x,viewer.origin.y,split*viewer.size.width,viewer.size.height});
-    if(!player)picture(image->before,r);
+    if(waiting&&!extended)picture(image->before,r);
     [NSGraphicsContext restoreGraphicsState];
-    box({x-1,viewer.origin.y,2,viewer.size.height},ink);
-    box({x-15,NSMidY(viewer)-15,30,30},ink,15);
-    icon(@"arrow.left.and.right",x,NSMidY(viewer),13,bg);
     [self hit:Wipe rect:zoom?R{x-17,viewer.origin.y,34,viewer.size.height}:viewer];
-    for(int j=0;j<2;j++){
-      R tag={j?NSMaxX(viewer)-160:viewer.origin.x+12,viewer.origin.y+12,148,26};
-      if(viewer.size.width<330)break;
-      box(tag,bg,6,.82);
-      text(j?[NSString stringWithFormat:@"B   %@",catalog[edit.look][@"name"]]:@"A   Neutral",tag,12,ink,.26,NSTextAlignmentCenter);
-    }
   }
   [NSGraphicsContext restoreGraphicsState];
-  if(loupe&&customSpot&&(tab==2||tab==3)){
-    double u=r.origin.x+spot.x*iw,v=r.origin.y+spot.y*ih;
-    if(NSPointInRect(NSPoint{u,v},viewer)){
-      strokeBox({u-11,v-11,22,22},bg,11,3);
-      strokeBox({u-11,v-11,22,22},key,11,1.5);
-    }
-  }
-  if(status||loading||bypass){
-    R msg={mid-183,NSMaxY(viewer)-44,366,32};
-    box(msg,bg,8,.95);
-    text(loading?@"Wird geöffnet …":bypass?@"Effekt ausgeblendet   ·   ⌥ loslassen":status,msg,13,ink,.25,NSTextAlignmentCenter);
-    if(saved&&!bypass)[self hit:Reveal rect:msg];
-  }
-  double sy=h-205,sw=width-36,sx=rail+18;
+  if((status||loading||bypass)&&saved&&!bypass)[self hit:Reveal rect:{mid-183,NSMaxY(viewer)-44,366,32}];
+  overlay.frame=canvas;
+  overlay.hidden=exporting||!(compare==1||loupe||status||loading||bypass);
+  if(!overlay.hidden)overlay.needsDisplay=YES;
+  double sy=bottom-205,sw=width-36,sx=rail+18;
   if(rawPhoto){
     // Photos have no time: the camera and exposure take the transport's place.
     S about=rawPhoto->camera.length?[NSString stringWithFormat:@"%@   ·   %@",rawPhoto->camera,rawPhoto->info]:rawPhoto->info;
-    text(about,{sx,h-245,sw,22},12.5,sub,.18,NSTextAlignmentCenter);
-    text(@"sRGB",{left-150,h-251,88,32},12,sub,.1,NSTextAlignmentRight);
+    text(about,{sx,bottom-245,sw,22},12.5,sub,.18,NSTextAlignmentCenter);
+    text(hdr?@"HDR":@"sRGB",{left-150,bottom-251,88,32},12,sub,.1,NSTextAlignmentRight);
   }else{
   box({sx,sy,sw,30},panel,6);
   [NSGraphicsContext saveGraphicsState];[path({sx,sy,sw,30},6) addClip];
@@ -260,15 +299,15 @@ using namespace atelier;
   box({head-1,sy-4,2,39},key);
   box({head-5,sy-4,10,6},key,2);
   [self hit:Seek rect:{sx,sy-6,sw,42}];
-  text(stamp(pos),{sx,h-251,77,32},13,ink,.34,NSTextAlignmentLeft,true);
-  text([@" /  " stringByAppendingString:stamp(movie->duration)],{sx+65,h-251,103,32},12,sub,0,NSTextAlignmentLeft,true);
-  B(nil,@"backward.end.fill",mid-69,h-252,35,34,Prev,0);
-  box({mid-17,h-252,34,34},ink,17);
-  icon(running?@"pause.fill":@"play.fill",mid,h-235,14,bg);
-  [self hit:Play rect:{mid-20,h-254,40,38}];
-  B(nil,@"forward.end.fill",mid+34,h-252,35,34,Next,0);
-  if(audio) B(nil,mute?@"speaker.slash.fill":@"speaker.wave.2.fill",left-51,h-251,36,32,Speaker,0);
-  text(@"Rec.709",{left-150,h-251,88,32},12,sub,.1,NSTextAlignmentRight);
+  text(stamp(pos),{sx,bottom-251,77,32},13,ink,.34,NSTextAlignmentLeft,true);
+  text([@" /  " stringByAppendingString:stamp(movie->duration)],{sx+65,bottom-251,103,32},12,sub,0,NSTextAlignmentLeft,true);
+  B(nil,@"backward.end.fill",mid-69,bottom-252,35,34,Prev,0);
+  box({mid-17,bottom-252,34,34},ink,17);
+  icon(running?@"pause.fill":@"play.fill",mid,bottom-235,14,bg);
+  [self hit:Play rect:{mid-20,bottom-254,40,38}];
+  B(nil,@"forward.end.fill",mid+34,bottom-252,35,34,Next,0);
+  if(audio) B(nil,mute?@"speaker.slash.fill":@"speaker.wave.2.fill",left-51,bottom-251,36,32,Speaker,0);
+  text(hdr?@"HDR":@"Rec.709",{left-150,bottom-251,88,32},12,sub,.1,NSTextAlignmentRight);
   }
   if(exporting){
     hits.clear();
@@ -360,10 +399,11 @@ using namespace atelier;
     auto gpu=slot;
     Still render=gpu?Still([gpu](const Preview &p,const Edit &x){return gpu->still(p,x);}):nullptr;
     if(current){
+      auto mode=still?PreviewMode::Photo:m->hdrTransfer?PreviewMode::HDR:PreviewMode::Camera;
       if(fast && !still){
         auto small=LW::reduce(*current,1050);
-        output->make(small,e,grey,render);
-      }else output->make(*current,e,grey,render);
+        output->make(small,e,grey,render,mode);
+      }else output->make(*current,e,grey,render,mode);
     }
     dispatch_async(dispatch_get_main_queue(),^{
       self->rendering=false;
@@ -413,7 +453,7 @@ using namespace atelier;
 }
 -(void)startPlayer:(bool)clock {
   double vsync=self.window.screen?self.window.screen.minimumRefreshInterval:1/60.;
-  player=Player::start(self,url,[self playerView],pos,clock?-1:origin,vsync);
+  player=Player::start(self,retired?retired->screen:stillScreen.screen,url,[self playerView],pos,clock?-1:origin,vsync);
   synced=!clock;
   if(!player)noGPU=true;
   self.needsDisplay=YES;
@@ -426,6 +466,14 @@ using namespace atelier;
 }
 -(void)tick:(NSTimer *)timer {
   if(!running)return;
+  if(player && player->failed){
+    player->end();player->hide();player=nullptr;noGPU=true;
+    if(!synced){
+      origin=CACurrentMediaTime()-pos;
+      [audio seekToTime:CMTimeMakeWithSeconds(pos+movie->start,60000)];
+      [audio play];
+    }
+  }
   if(player && !player->ready)return;
   if(player && !synced){
     // Start the sound at the host time of the player's first frame.
@@ -434,11 +482,10 @@ using namespace atelier;
     [audio setRate:1 time:CMTimeMakeWithSeconds(pos+movie->start,60000)
         atHostTime:CMTimeMakeWithSeconds(origin+pos,1000000000)];
   }
-  pos=CACurrentMediaTime()-origin;
+  pos=max(0.,CACurrentMediaTime()-origin);
   if(pos>=movie->duration){
     pos=0;[self stop];[self refresh];return;
   }
-  if(player && player->failed && Develop::supports(edit)){player->end();player->hide();player=nullptr;noGPU=true;}
   if(!player && !noGPU && Develop::supports(edit) && !rendering)[self startPlayer:false];
   if(player){self.needsDisplay=YES;return;}
   if(!rendering)[self refresh];
@@ -507,7 +554,7 @@ using namespace atelier;
   }
   if(rawPhoto && (i==Input||i==Play||i==Prev||i==Next||i==Speaker))return;  // nothing to play in a photo
   if(i==Input){
-    if(movie && movie->hdrTransfer){[self message:@"HDR-Eingang   ·   Vorschau in Rec.709"];return;}
+    if(movie && movie->hdrTransfer){[self message:edrAvailable(self)?@"HDR-Eingang   ·   HDR-Vorschau":@"HDR-Eingang   ·   SDR-Vorschau"];return;}
     [self menu:@[@"OPPO O-Log2",@"OPPO O-Log",@"Rec.709 · bereits entwickelt"] base:500 point:{self.bounds.size.width-240,53}];return;
   }
   if(i==Play){
@@ -529,12 +576,13 @@ using namespace atelier;
   if(i==BW){mono=!mono;[self refresh];return;}
   if(i==AutoSpot){customSpot=false;loupe=false;return;}
   if(i==ToggleLoupe){loupe=!loupe;return;}
+  if(i==ToggleLooks){hideLooks=!hideLooks;self.needsDisplay=YES;return;}
   if(i==HideClips){hideClips=!hideClips;focusMedia=true;focusTile=true;return;}
   if(i>=TabLooks && i<=TabFilm){tab=i-TabLooks;return;}
   if(i==TabTexture){tab=3;return;}
   if(i==TabRaw){tab=4;return;}
   if(i==Mood||i==Film||i==AllLooks){group=i==Film?2:i==Mood?1:0;resetRail=true;focusTile=false;return;}
-  if(i==PrevPage||i==NextPage){double steps=max(1.,floor(railView.contentSize.width/pitch)-1);
+  if(i==PrevPage||i==NextPage){double pitch=shelf.pitch,steps=max(1.,floor(railView.contentSize.width/pitch)-1);
     [railView advance:(i==NextPage?1:-1)*steps*pitch];return;}
   if(i==CopyLook){clipboard=edit;hasCopy=true;[self message:@"Look und Einstellungen kopiert"];return;}
   if(i==PasteLook){
@@ -766,16 +814,40 @@ using namespace atelier;
 // --test --play-test clip: play once with Goldene Stunde in the real window,
 // change halation at 2 s and switch to split view at 3 s, then report timing.
 -(void)playTest {
+  window.ignoresMouseEvents=YES;
+  window.level=NSFloatingWindowLevel;  // occluded windows receive no presentation callbacks
   [window makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];
   __block int stage=0;
+  double started=CACurrentMediaTime();
+  __block double pressed=0;
   __block shared_ptr<Player> seen;
   [NSTimer scheduledTimerWithTimeInterval:.02 repeats:YES block:^(NSTimer *t){
     auto a=self->v;
+    if(CACurrentMediaTime()-started>20+(a->movie?a->movie->duration:0)){
+      fprintf(stderr,"Playback timeout at stage %d, position %.3f, running=%d, rendering=%d\n",stage,a->pos,a->running,a->rendering);
+      exit(1);
+    }
     if(stage==0 && a->image && !a->rendering){
       a->mute=true;a->audio.muted=YES;
       a->edit.choose((int)[[catalog valueForKey:@"name"] indexOfObject:@"Goldene Stunde"]);
       [a refresh];stage=1;
-    }else if(stage==1 && !a->rendering){[a activate:Play];stage=2;}
+    }else if(stage==1 && !a->rendering){
+      assert(!a->railView.hasHorizontalScroller && a->image->hdrAfter);
+      [a displayIfNeeded];
+      if(edrAvailable(a)){
+        assert(!a->stillScreen.screen.hidden && a->stillScreen.look.contents);
+        if(@available(macOS 15.0,*))assert(CGImageGetContentHeadroom((__bridge CGImageRef)a->image->hdrAfter)==4);
+      }
+      double height=a->canvas.size.height;
+      [a activate:ToggleLooks];[a displayIfNeeded];
+      assert(a->railView.hidden&&a->canvas.size.height>height);
+      [a activate:ToggleLooks];[a displayIfNeeded];
+      assert(!a->railView.hidden);
+      pressed=CACurrentMediaTime();[a activate:Play];
+      [a displayIfNeeded];
+      if(a->player && a->player->edr && !a->player->hasPresented)
+        assert(!a->stillScreen.screen.hidden && !a->player->video.opaque);
+      stage=2;}
     else if(stage==2){
       if(a->player)seen=a->player;
       if(a->pos>2 && a->edit.v[Glow]!=80){a->edit.v[Glow]=80;[a refresh];}
@@ -783,6 +855,12 @@ using namespace atelier;
       if(!a->running && seen){
         std::lock_guard<std::mutex> g(seen->lock);
         auto &p=seen->presented;
+        if(p.empty() || !seen->hasPresented || seen->edr!=edrAvailable(a)){
+          fprintf(stderr,"Playback failed: rendered=%d presented=%zu failed=%d EDR=%d display=%d visible=%d\n",
+                  seen->rendered,p.size(),int(seen->failed.load()),seen->edr,edrAvailable(a),int(a.window.occlusionState&NSWindowOcclusionStateVisible));
+          exit(1);
+        }
+        printf("EDR %d · erstes Bild %.1f ms\n",seen->edr,1000*(p.front()-pressed));
         double fps=a->movie->fps,worst=0;int gaps=0;
         for(size_t i=1;i<p.size();i++){double d=p[i]-p[i-1];worst=max(worst,d);gaps+=d>1.5/fps;}
         printf("Bilder im Clip %d · gerendert %d · angezeigt %zu · verspätet verworfen %d · Abstände > 1,5 Bilder %d · größter Abstand %.1f ms (Soll %.1f ms) · %d × %d\n",
@@ -825,7 +903,7 @@ using namespace atelier;
     }else if(stage==1 && a->strip[11] && a->posters.count>=min((NSUInteger)6,a->clips.count)){
       shot(@"Atelier-1.3.png");[self testControls];
       [a displayIfNeeded];[a->railView advance:519];shot(@"obj/at12-scroll.png");
-      assert(a->visibleStart==3);
+      assert(!a->railView.hasHorizontalScroller && abs(a->railView.contentView.bounds.origin.x-519)<1);
       [a->railView advance:-100000];[a activate:LookView];[a activate:Pick+1];[a activate:Undo];
       assert(a->edit.look==0);[a activate:Redo];assert(a->edit.look==1);
       [a activate:TabColor];stage++;

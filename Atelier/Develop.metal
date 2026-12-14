@@ -371,6 +371,7 @@ kernel void show(constant Params &p [[buffer(0)]],device const float4 *img [[buf
   if(xy.x>=uint(p.w)||xy.y>=uint(p.h)||int(xy.x)<p.fromX)return;
   float3 c=limit(output(p,img,light,tabs,xy.x,xy.y));
   if(p.grey)c=float3(yof(c));
+  if(p.hdrOutput)c=hdr::preview(c,!p.hdrTransfer);
   if(p.line>0 && fabs(float(xy.x)+.5f-p.fromX)<p.line)c=float3(.965f,.961f,.945f);
   view.write(half4(half3(c),1),xy);
 }

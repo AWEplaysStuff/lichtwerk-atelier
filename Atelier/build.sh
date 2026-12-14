@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source Atelier/flags.sh
-app="${ATELIER_OUTPUT:-Lichtwerk Atelier 2.3.app}"
+app="${ATELIER_OUTPUT:-Lichtwerk Atelier 2.4.app}"
 out="$app/Contents"
 mkdir -p "$out/MacOS" "$out/Resources" obj
 python3 Atelier/assets.py "$out/Resources"
@@ -26,8 +26,8 @@ cat > "$out/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>de.lichtwerk.atelier.v13</string>
 <key>CFBundleExecutable</key><string>Atelier</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>2.3</string>
-<key>CFBundleVersion</key><string>23</string>
+<key>CFBundleShortVersionString</key><string>2.4</string>
+<key>CFBundleVersion</key><string>24</string>
 <key>CFBundleIconFile</key><string>Atelier.icns</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>CFBundleDevelopmentRegion</key><string>de</string>

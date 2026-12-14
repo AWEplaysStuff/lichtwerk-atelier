@@ -2,7 +2,7 @@
 # Run after building the app. The test only creates files in a new temporary directory.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app="${ATELIER_OUTPUT:-Lichtwerk Atelier 2.3.app}/Contents/MacOS/Atelier"
+app="${ATELIER_OUTPUT:-Lichtwerk Atelier 2.4.app}/Contents/MacOS/Atelier"
 work="$(mktemp -d)"
 echo "$work"
 clip="${1:-$work/source.mp4}"

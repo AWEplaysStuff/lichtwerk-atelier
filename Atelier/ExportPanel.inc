@@ -29,7 +29,6 @@
   choice.accessoryView=formats;
   if(videos)[details addObject:@"Kamera HDR speichert eine MP4 mit HLG und, wenn verfügbar, Dolby Vision 8.4. Die Ausrichtung folgt der Kamera. Apps können beim Teilen neu kodieren."];
   if(photos)[details addObject:@"Fotos erhalten bei HDR eine Helligkeitskarte im JPEG."];
-  [details addObject:@"Die Vorschau zeigt SDR."];
   choice.informativeText=[details componentsJoinedByString:@"\n\n"];
   [choice addButtonWithTitle:@"Weiter"];
   [choice addButtonWithTitle:@"Abbrechen"];

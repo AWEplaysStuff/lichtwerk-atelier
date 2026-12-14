@@ -6,7 +6,9 @@ Ziehe Videos oder einen Ordner ins Fenster. Links wählst du den Clip, unten den
 
 ## HDR und Versand
 
-Unter **Export** bleiben SDR und HDR getrennt wählbar. Die Vorschau zeigt SDR.
+Unter **Export** bleiben SDR und HDR getrennt wählbar. Auf dem Mac zeigt Atelier ab macOS 14 Standbilder und Videos auf HDR-fähigen Displays automatisch in HDR. Die Videovorschau verwendet die Helligkeitskurve von **Kamera HDR**. Die sichtbare Spitzenhelligkeit hängt vom Display und dessen Einstellung ab. Auf SDR-Bildschirmen bleibt die Vorschau in SDR.
+
+Ein Klick auf **Looks** klappt die Leiste unter der Zeitleiste ein oder aus. Beim Start bleibt das Standbild sichtbar, bis das erste Videobild auf dem Display erscheint.
 
 - **Kamera HDR** erzeugt eine einzelne MP4 für Galerie und Versand. Wie bei der OPPO-Referenz bleiben die kodierte Auflösung und der Drehhinweis der Kamera erhalten. Das Profil verwendet 10-Bit-HEVC mit HLG und bei passendem Encoder Dolby Vision 8.4. Nur bei SDR und Log werden die Mitteltöne leicht angehoben. Die Darstellung nach einer Umwandlung durch einen Messenger hängt von dessen Verarbeitung ab.
 - **HDR · Handy** hebt die Mitteltöne an und speichert 10-Bit-HEVC mit BT.2020 und HLG ohne Dolby-Vision-Metadaten. Die Galerie bestimmt, wann das Display auf HDR umschaltet.

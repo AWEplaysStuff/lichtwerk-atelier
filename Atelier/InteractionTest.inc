@@ -12,6 +12,7 @@
   auto a=v;
   auto shelf=a->shelf;
   auto rail=a->railView;
+  double pitch=shelf.pitch;
   auto offset=[&]{return rail.contentView.bounds.origin.x;};
   auto checkScroll=[&](int horizontal){
     auto event=CGEventCreateScrollWheelEvent(nullptr,kCGScrollEventUnitPixel,2,0,horizontal);

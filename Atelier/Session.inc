@@ -23,7 +23,7 @@
     else if(opened && (!restored||m->hdrTransfer))next.mode=detect(*m);
     auto p=photo?photo->develop(next,PhotoSide):opened?m->read(time):nullptr;
     auto first=make_shared<atelier::Image>();
-    if(p)first->make(*p,next,grey);
+    if(p)first->make(*p,next,grey,nullptr,photo?PreviewMode::Photo:m->hdrTransfer?PreviewMode::HDR:PreviewMode::Camera);
     dispatch_async(dispatch_get_main_queue(),^{
       if(ticket!=self->token)return;
       self->loading=false;self.needsDisplay=YES;
@@ -53,6 +53,7 @@
       [self thumbnails];
       if(!photo)[self timeline];
     });
+    if(p&&!photo)if(auto dev=MTLCreateSystemDefaultDevice())Develop::pipelines(dev);
   }});
 }
 -(void)files:(NSArray<NSURL *> *)files {

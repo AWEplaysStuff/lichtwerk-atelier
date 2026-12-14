@@ -130,18 +130,7 @@ inline NSString *writePhoto(const Frame &f,int w,int h,NSDictionary *meta,NSURL 
       CIImage *base=[[CIImage imageWithCGImage:image] imageBySettingProperties:props];
       CGImageRelease(image);
       if(![ext isEqual:@"jpg"] && ![ext isEqual:@"jpeg"])return @"HDR-Fotos benötigen die Endung .jpg.";
-      NSMutableData *linear=[NSMutableData dataWithLength:size_t(w)*h*8];
-      auto dst=(_Float16 *)linear.mutableBytes;
-      auto decode=[](float x){return x<=.04045f?x/12.92f:powf((x+.055f)/1.055f,2.4f);};
-      parallel(h,[&](int j){
-        for(int i=j*w;i<(j+1)*w;i++){
-          C c=limit(f[i]);
-          C rgb={decode(c.r),decode(c.g),decode(c.b)};
-          float x=hi(rgb);
-          rgb*=1.f+3.f*x*x;
-          dst[4*i]=rgb.r;dst[4*i+1]=rgb.g;dst[4*i+2]=rgb.b;dst[4*i+3]=1;
-        }
-      });
+      NSData *linear=linearPixels(f,w,h,PreviewMode::Photo);
       auto space=CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB);
       CIImage *bright=[CIImage imageWithBitmapData:linear bytesPerRow:w*8 size:CGSizeMake(w,h) format:kCIFormatRGBAh colorSpace:space];
       CGColorSpaceRelease(space);

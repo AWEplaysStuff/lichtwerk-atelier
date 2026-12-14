@@ -134,15 +134,48 @@ struct Edit {
 // Image::make's "before": stock 11 without any dial.
 inline Edit plain(int mode){Edit n;n.mode=mode;for(auto &x:n.v)x=0;return n;}
 using Still=std::function<Frame(const Preview &,const Edit &)>;
+enum class PreviewMode { SDR, Camera, HDR, Photo };
+inline NSData *linearPixels(const Frame &f,int w,int h,PreviewMode mode){
+  NSMutableData *data=[NSMutableData dataWithLength:size_t(w)*h*8];
+  auto dst=(_Float16 *)data.mutableBytes;
+  auto decode=[](float x){return x<=.04045f?x/12.92f:powf((x+.055f)/1.055f,2.4f);};
+  parallel(h,[&](int j){
+    for(int i=j*w;i<(j+1)*w;i++){
+      C c=limit(f[i]);
+      if(mode==PreviewMode::Photo){
+        c={decode(c.r),decode(c.g),decode(c.b)};
+        c*=hdr::gain(hi(c),false,false);
+      }else c=hdr::preview(c,mode==PreviewMode::Camera);
+      dst[4*i]=c.r;dst[4*i+1]=c.g;dst[4*i+2]=c.b;dst[4*i+3]=1;
+    }
+  });
+  return data;
+}
+inline id edrImage(const Frame &f,int w,int h,PreviewMode mode){
+  auto data=linearPixels(f,w,h,mode);
+  auto provider=CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+  auto cs=CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB);
+  auto cg=CGImageCreate(w,h,16,64,8*w,cs,kCGBitmapByteOrder16Host|kCGBitmapFloatComponents|kCGImageAlphaPremultipliedLast,
+                        provider,nullptr,true,kCGRenderingIntentDefault);
+  CGColorSpaceRelease(cs);CGDataProviderRelease(provider);
+  if(@available(macOS 15.0,*)){
+    if(auto tagged=CGImageCreateCopyWithContentHeadroom(4,cg)){
+      CGImageRelease(cg);cg=tagged;
+    }
+  }
+  return CFBridgingRelease(cg);
+}
 struct Image {
+  id hdrAfter=nil,hdrBefore=nil;
   NSImage *after=nil,*before=nil;
   float dark=0,bright=0,mid=0,bias=0;
   array<float,96> bins={};
   // gpu: Edit::render on the GPU (Develop::still), else the CPU.
-  void make(const Preview &p,const Edit &edit,bool grey=false,Still gpu=nullptr){
+  void make(const Preview &p,const Edit &edit,bool grey=false,Still gpu=nullptr,PreviewMode mode=PreviewMode::SDR){
     auto f=gpu?gpu(p,edit):edit.render(p);
-    auto display=[&](){
+    auto display=[&](id __strong &extended){
       if(grey) for(auto &c:f)c=rgb(yof(c));
+      if(mode!=PreviewMode::SDR)extended=edrImage(f,p.w,p.h,mode);
       return LW::display(f,p.w,p.h);
     };
     int n=0,neutral=0;
@@ -154,7 +187,7 @@ struct Image {
     }
     for(auto &x:bins)x=sqrtf(x);
     dark*=100.f/n; bright*=100.f/n;mid/=n;bias=neutral>40?bias/neutral:2;
-    after=display();
+    after=display(hdrAfter);
     if(gpu)f=gpu(p,plain(edit.mode));
     else {
       Grade baseline;baseline.index=11;baseline.mode=edit.mode;
@@ -162,7 +195,7 @@ struct Image {
         for(int i=j*p.w;i<(j+1)*p.w;i++)f[i]=baseline.map(p.pixels[i]);
       });
     }
-    before=display();
+    before=display(hdrBefore);
   }
 };
 }

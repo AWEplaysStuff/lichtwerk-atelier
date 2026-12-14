@@ -72,6 +72,6 @@ enum Action {
  Zoom, Move, Seek, Wipe, TabLooks, TabColor, TabFilm, Mood, Film, Ref, Clear,
  Cancel, Reveal, Speaker, Info, CloseInfo, Clip, PrevPage, NextPage, Pan, BW,
  TabTexture, AllLooks, Peek, HideClips, CopyLook, PasteLook, AutoSpot, ToggleLoupe, Haptic, SaveAll, ExportMenu, Projects, NewProject, RenameProject, DeleteProject, ClearMarks, RevealProject, TabRaw,
- Pick=100, Slide=200, Balance=300, HaloPad, GrainPad, LowNode, HighNode
+ ToggleLooks=90, Pick=100, Slide=200, Balance=300, HaloPad, GrainPad, LowNode, HighNode
 };
 }

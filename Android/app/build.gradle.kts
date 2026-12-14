@@ -10,8 +10,8 @@ android {
         applicationId = "de.lichtwerk.atelier"
         minSdk = 33          // P010 decode and encode, ImageDecoder for DNG
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.6"
+        versionCode = 8
+        versionName = "1.7"
     }
 
     buildTypes {

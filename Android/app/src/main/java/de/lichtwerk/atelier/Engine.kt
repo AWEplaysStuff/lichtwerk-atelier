@@ -28,7 +28,7 @@ import kotlin.math.roundToInt
 // What the screen shows, set from the UI thread.
 class View(
     val edit: Edit, val compare: Int = 0, val split: Float = .5f, val grey: Boolean = false,
-    val oneToOne: Boolean = false, val panX: Float = .5f, val panY: Float = .5f,
+    val oneToOne: Boolean = false, val panX: Float = .5f, val panY: Float = .5f, val zoom: Float = 1f,
 )
 
 interface Listener {
@@ -112,11 +112,18 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
             draw()
         }
     } }
-    fun set(v: View) {
+    private val gradePending = AtomicBoolean()
+    fun set(v: View, transformOnly: Boolean = false) {
+        if (!transformOnly) gradePending.set(true)
         view = v
         if (drawPending.compareAndSet(false, true)) h.post {
             drawPending.set(false)
-            guarded { if (!playing) draw() }
+            guarded {
+                val needsGrade=gradePending.getAndSet(false)
+                if (!playing) {
+                    if (needsGrade || viewTex==0 || !hasFrame) draw() else present(view,0)
+                }
+            }
         }
     }
     fun open(u: Uri, edit: Edit?, time: Double) = h.post { guarded { load(u, edit, time) } }
@@ -129,6 +136,8 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
     fun play() = h.post { guarded { startPlay() } }
     fun pause() = h.post { guarded { stopPlay(); draw() } }
     fun mute(m: Boolean) { muted = m; sound?.mute(m) }
+    @Volatile private var thumbJob = 0
+    private var refreshAfterPlay = false
     fun thumbs() = h.post { guarded { makeThumbs() } }
     fun export(output: Output = Output.SDR) {
         cancel.set(false)
@@ -159,6 +168,7 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
 
     // ---- loading
     private fun load(u: Uri, edit: Edit?, time: Double) {
+        thumbJob++; refreshAfterPlay=false
         stopPlay(); decoder?.release(); decoder = null; clip?.release(); clip = null
         photo = null; free(photoBuf); photoBuf = 0; hasFrame = false; uri = u
         val began = SystemClock.elapsedRealtime()
@@ -274,12 +284,19 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
         val scr = min(sw.toFloat() / fr.w, sh.toFloat() / fr.h)
         dev.view(v.grey, fromX, if (v.compare == 1) max(1f, 3f / scr) else 0f, egl.range, photo != null)
         dev.develop(src); dev.show(viewTex)
+        present(v, presentNs)
+    }
+    private fun present(v: View, presentNs: Long) {
+        val s=surface ?: return
+        val scr=min(sw.toFloat()/viewW,sh.toFloat()/viewH)*v.zoom
         // Fit the frame into the surface.
         G.glViewport(0, 0, sw, sh)
         G.glClearColor(.075f, .078f, .09f, 1f); G.glClear(G.GL_COLOR_BUFFER_BIT)
-        val dw = fr.w * scr / sw * 2; val dh = fr.h * scr / sh * 2
+        val dw = viewW * scr / sw * 2; val dh = viewH * scr / sh * 2
+        val left = -dw/2 + (.5f-v.panX)*max(0f,dw-2)
+        val bottom = -dh/2 + (v.panY-.5f)*max(0f,dh-2)
         G.glUseProgram(blit)
-        G.glUniform4f(G.glGetUniformLocation(blit, "rect"), -dw / 2, -dh / 2, dw, dh)
+        G.glUniform4f(G.glGetUniformLocation(blit, "rect"), left, bottom, dw, dh)
         G.glActiveTexture(G.GL_TEXTURE0); G.glBindTexture(G.GL_TEXTURE_2D, viewTex)
         G.glUniform1i(G.glGetUniformLocation(blit, "t"), 0)
         G.glDrawArrays(G.GL_TRIANGLE_STRIP, 0, 4)
@@ -311,11 +328,13 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
     }
     private fun stopPlay() {
         if (!playing) return
-        playing = false; h.removeCallbacks(tick)
+        playing = false; playSession++; h.removeCallbacks(tick)
         sound?.finish(); sound = null
+        if (refreshAfterPlay && !closed) { refreshAfterPlay=false; thumbs() }
         val stats = "Wiedergabe: $rendered Bilder, $late verspätet verworfen, größter Abstand %.1f ms".format(worstMs)
         Log.i(TAG, stats); main.post { ui.stats(stats); ui.position(frameUs, false) }
     }
+    @Volatile private var playSession = 0
     private var lastShown = 0L
     private var skipUntil = 0L  // frames between the key frame and the start
     private val tick = object : Runnable {
@@ -342,7 +361,11 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
             rendered++
             if (lastShown > 0) worstMs = max(worstMs, (due - lastShown) / 1e6)
             lastShown = due
-            if (rendered % 6 == 0) main.post { ui.position(frameUs, true) }
+            val session=playSession
+            val shown=frameUs
+            main.postDelayed({
+                if (session==playSession && !closed) ui.position(shown,true)
+            },max(0L,(due-System.nanoTime())/1_000_000))
             h.post(this)
         }
     }
@@ -351,42 +374,47 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
     // keeping film radii and vignette in the coordinate system of the entire image.
     private fun makeThumbs() {
         if (!hasFrame) return
-        val ow = photo?.w ?: clip?.ow ?: return; val oh = photo?.h ?: clip?.oh ?: return
-        val v = view
-        val list = ArrayList<Bitmap>()
-        val out: Int
-        if (photo != null) {
-            // Photos: a small copy of the decoded pixels is cheaper than scaling in the shader.
-            val p = photoUri?.let { Photo.load(ctx, it, 420) } ?: return
-            val buf = ssbo(p.pixels.capacity().toLong(), p.pixels, G.GL_STATIC_DRAW)
-            out = ssbo(4L * p.w * p.h)
-            val s = Source().also { it.photo = buf }
-            for (i in cat.looks.indices) {
-                val e = v.edit.copy(); e.choose(i, cat)
-                thumbDev.shape(p.w, p.h); thumbDev.settings(e, p.w, p.h, 0, 0); thumbDev.source(s, 0, 1f)
-                thumbDev.develop(s); thumbDev.frameOut(out)
-                list.add(read(out, p.w, p.h))
-            }
-            free(buf)
-        } else {
-            val scale = max(1f, min(ow / 336f, oh / 300f))
-            val fullW = (ow / scale).roundToInt()
-            val fullH = (oh / scale).roundToInt()
-            val w = min(448, fullW) and 3.inv()
-            val hh = min(384, fullH) and 1.inv()
-            out = ssbo(4L * w * hh)
-            val time = (frameUs * (clip?.fps ?: 30f) / 1e6).roundToInt()
-            for (i in cat.looks.indices) {
-                val e = v.edit.copy(); e.choose(i, cat)
-                thumbDev.shape(w, hh)
-                thumbDev.settings(e, fullW, fullH, (fullW-w)/2, (fullH-hh)/2)
-                thumbDev.source(src, time, scale)
-                thumbDev.develop(src); thumbDev.frameOut(out)
-                list.add(read(out, w, hh))
+        if (playing) { refreshAfterPlay=true; return }
+        val ticket=++thumbJob
+        val current=uri
+        val at=frameUs
+        val v=view
+        val image=if (photo!=null) photoUri?.let { Photo.load(ctx,it,360) } ?: return else null
+        val input=if (image!=null) Source().also {
+            it.photo=ssbo(image.pixels.capacity().toLong(),image.pixels,G.GL_STATIC_DRAW)
+        } else src
+        val scale=if (image!=null) 1f else max(1f,min(src.ow/300f,src.oh/240f))
+        val fullW=image?.w ?: (src.ow/scale).roundToInt()
+        val fullH=image?.h ?: (src.oh/scale).roundToInt()
+        val w=image?.w ?: (min(400,fullW) and 3.inv())
+        val height=image?.h ?: (min(320,fullH) and 1.inv())
+        val out=ssbo(4L*w*height)
+        val time=(at*(clip?.fps ?: 30f)/1e6).roundToInt()
+        val images=ArrayList<Bitmap>()
+        // Yield between tiles to let Play, seeking and edits run on this same GL context.
+        fun tile() {
+            var pending=false
+            try {
+                if (ticket!=thumbJob || current!=uri || frameUs!=at || playing) {
+                    if (playing && ticket==thumbJob) refreshAfterPlay=true
+                    return
+                }
+                val e=v.edit.copy(); e.choose(images.size,cat)
+                thumbDev.shape(w,height)
+                thumbDev.settings(e,fullW,fullH,(fullW-w)/2,(fullH-height)/2)
+                thumbDev.source(input,time,scale)
+                thumbDev.develop(input); thumbDev.frameOut(out)
+                images.add(read(out,w,height))
+                if (images.size%4==0 || images.size==cat.looks.size) {
+                    val snapshot=images.toList()
+                    main.post { if (!closed && ticket==thumbJob) ui.thumbs(snapshot) }
+                }
+                if (images.size<cat.looks.size) pending=h.post { guarded { tile() } }
+            } finally {
+                if (!pending) free(out,if (image!=null) input.photo else 0)
             }
         }
-        free(out)
-        main.post { ui.thumbs(list) }
+        tile()
     }
     private fun read(buf: Int, w: Int, h: Int): Bitmap {
         G.glBindBuffer(G.GL_SHADER_STORAGE_BUFFER, buf)

@@ -18,11 +18,16 @@ Tippe im Hochformat erneut auf den aktiven Reiter **Looks**, um die Leiste ein- 
 
 ## Bedienung
 
+- Ziehe zwei Finger auseinander, um die Vorschau bis zu sechsfach zu vergrößern. Ein Doppeltipp wechselt zwischen zweifacher Vergrößerung und Gesamtbild. Ziehe mit einem Finger, um den Ausschnitt zu verschieben.
+- Ziehe am Filmstreifen, um eine Videostelle anzusteuern. Bewege den Finger beim Ziehen weiter über oder unter die Leiste, um die Position feiner einzustellen. Tippe auf die Zeit, um zwischen Spielzeit und Restzeit zu wechseln.
+- Unter **Looks** stehen bei ausreichendem Platz **Alle**, **Stimmungen** und **Filmprofile** zur Wahl. Ein Tipp auf den Looknamen über den Vorschaubildern öffnet die vollständige Liste.
+- Ziehe einen Regler horizontal, um den aktuellen Wert zu ändern. Mit größerem vertikalem Abstand zum Regler wird die Einstellung feiner. Tippe auf den Zahlenwert für die direkte Eingabe oder doppelt auf den Namen, um den Ausgangswert des Looks wiederherzustellen. **XY-Feld** blendet das zweidimensionale Werkzeug ein.
+
 - **Öffnen** lädt ein Video oder Foto über die Android-Dateiauswahl. Ein Tipp auf den Dateinamen zeigt zuletzt geöffnete Dateien. Die Galerie kann Dateien auch mit Atelier teilen.
 - Unter **Looks** horizontal über die Vorschauen streichen. Ein Tipp wählt den Look. Die Stärke mischt die Farbtransformation. Korn, Halation und Vignette bleiben separat regelbar.
 - **Licht**, **Farbe**, **Schein** und **Textur** verbinden je zwei Regler in einem Feld. Bei Schein steuert die Höhe die Halation und die horizontale Position den Farbton von Rot bis Gold. Alle Werte haben eigene Regler. Nach oben wischen zeigt weitere Werkzeuge. Ein Doppeltipp auf den Reglernamen stellt die Vorgabe wieder her.
 - Neben dem Looknamen stehen Rückgängig, Wiederholen und Zurücksetzen. Das Zurücksetzen lässt die Eingangsentwicklung eines Fotos erhalten.
-- **A | B** teilt das Bild. Ziehe die Grenze quer durch die Vorschau. In der Ansicht **Look** zeigt Gedrückthalten kurz die neutrale Entwicklung. **1 : 1** zeigt einen verschiebbaren Ausschnitt. **Groß** blendet die Werkzeuge aus, bei Breitbildvideos im Querformat. Mit × oder der Zurück-Geste geht es zurück.
+- **Vergleich** teilt das Bild. Ziehe die Grenze quer durch die Vorschau. Ein Doppeltipp zentriert die Grenze. Halte in der normalen Ansicht das Bild gedrückt, um die neutrale Entwicklung zu sehen. Bei Videos zeigt **1:1** einen verschiebbaren Ausschnitt in Originalauflösung.
 - Tippe auf die Formatzeile, um bei Bedarf zwischen O-Log2, O-Log und Rec.709 zu wechseln. Die Automatik nimmt BT.2020 mit SDR-Transfer als Hinweis auf O-Log2. HLG und PQ werden automatisch erkannt.
 - **Export** schreibt eine neue Datei unter Movies/Lichtwerk oder Pictures/Lichtwerk. A/B, Grau, Zoom und Stummschaltung betreffen nur die Vorschau. Die App während des Exports geöffnet lassen. Es gibt keinen separaten Hintergrunddienst.
 

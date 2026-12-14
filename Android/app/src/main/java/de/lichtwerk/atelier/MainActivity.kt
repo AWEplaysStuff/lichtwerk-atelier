@@ -21,7 +21,7 @@ import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.ScrollView
-import android.widget.SeekBar
+import android.widget.EditText
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
@@ -45,6 +45,7 @@ class MainActivity : Activity(), Listener {
     private var durationUs = 0L; private var fps = 30f; private var posUs = 0L
     private var playing = false; private var muted = false
     private var compare = 0; private var split = .5f; private var grey = false; private var oneToOne = false
+    private var zoom = 1f
     private var panX = .5f; private var panY = .5f; private var peek = false
     private var tab = -1
     private var frameAspect = 1f
@@ -92,6 +93,8 @@ class MainActivity : Activity(), Listener {
     private var dragging = false
     private var exportStart = 0L
     private var seekWasPlaying = false
+    private var showRemaining = false
+    private fun frameStamp(us: Long) = stamp(us) + ".%02d".format(us/10000%100)
     private val hideMessage = Runnable { status(null) }
     private var thumbs: List<Bitmap> = emptyList()
 
@@ -100,7 +103,8 @@ class MainActivity : Activity(), Listener {
     private var info = ""
     private lateinit var playButton: TextView
     private lateinit var muteButton: TextView
-    private lateinit var timeline: SeekBar
+    private lateinit var timeline: EditTrack
+    private lateinit var filmstrip: Filmstrip
     private lateinit var time: TextView
     private lateinit var transport: LinearLayout
     private lateinit var compareRow: LinearLayout
@@ -109,7 +113,9 @@ class MainActivity : Activity(), Listener {
     private lateinit var sliders: LinearLayout
     private lateinit var strength: LinearLayout
     private lateinit var lookName: TextView
-    private lateinit var lookDesc: TextView
+    private lateinit var categories: LinearLayout
+    private var group = ""
+    private var visibleLooks = emptyList<Int>()
     private lateinit var browse: LinearLayout
     private lateinit var backLooks: TextView
     private lateinit var nextLooks: TextView
@@ -142,7 +148,7 @@ class MainActivity : Activity(), Listener {
         }
     }
     override fun onPause() { super.onPause(); engine.pause(); save() }
-    override fun onDestroy() { engine.release(); super.onDestroy() }
+    override fun onDestroy() { filmstrip.close(); engine.release(); super.onDestroy() }
 
     // ---------- layout
     private fun text(s: String, size: Float, color: Int = INK, bold: Boolean = false) = TextView(this).apply {
@@ -242,45 +248,35 @@ class MainActivity : Activity(), Listener {
         preview.addView(closeFocus, FrameLayout.LayoutParams(dp(42), dp(42), Gravity.TOP or Gravity.END).apply {
             topMargin = dp(8); marginEnd = dp(12)
         })
-        var downX = 0f; var downY = 0f; var startPan = 0f to 0f
-        surfaceView.setOnTouchListener { v, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; startPan = panX to panY
-                    if (compare == 0 && !oneToOne) { peek = true; push() }   // hold: neutral, like ⌥ on the Mac
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (compare == 1 && !oneToOne) { val width = minOf(v.width.toFloat(), v.height * frameAspect)
-                        split = ((e.x - (v.width - width) / 2) / width).coerceIn(0f, 1f); push() }
-                    else if (oneToOne) {
-                        panX = (startPan.first - (e.x - downX) / v.width * .6f).coerceIn(0f, 1f)
-                        panY = (startPan.second - (e.y - downY) / v.height * .6f).coerceIn(0f, 1f); push()
-                    }
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { if (peek) { peek = false; push() } }
-            }
-            true
-        }
+        installGestures(surfaceView)
         stage.addView(preview, lp(-1, 0, 1f))
 
         compareRow = row()
 
         // transport (videos) / photo info
         playButton = symbol("play","Abspielen",21) { if (playing) engine.pause() else engine.play() }
-        timeline = SeekBar(this).apply {
-            max = 1000; progressTintList = android.content.res.ColorStateList.valueOf(KEY)
-            thumbTintList = android.content.res.ColorStateList.valueOf(INK)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar, p: Int, user: Boolean) {
-                    if (user) { posUs = durationUs * p / 1000; engine.seek(posUs); time.text = stamp(posUs) }
-                }
-                override fun onStartTrackingTouch(s: SeekBar) { dragging = true; seekWasPlaying = playing; engine.pause() }
-                override fun onStopTrackingTouch(s: SeekBar) {
-                    dragging = false
-                    if (seekWasPlaying) engine.play() else engine.thumbs()
-                }
-            })
+        timeline = EditTrack(this,true).apply {
+            contentDescription = "Videoposition"
+            begin = { dragging = true; seekWasPlaying = playing; engine.pause() }
+            change = {
+                posUs = timeAt(durationUs,it,max)
+                engine.seek(posUs)
+                time.text = frameStamp(posUs)
+            }
+            finish = {
+                dragging = false
+                if (seekWasPlaying) engine.play() else engine.thumbs()
+                time.tag=null; time.text = stamp(posUs)
+            }
         }
-        time = text("0:00",11f,INK).apply { typeface = Typeface.MONOSPACE }
+        filmstrip = Filmstrip(timeline)
+        time = text("0:00",11f,INK).apply {
+            typeface = Typeface.MONOSPACE; gravity = Gravity.CENTER
+            setOnClickListener { if (!dragging) {
+                showRemaining = !showRemaining
+                position(posUs,playing)
+            } }
+        }
         muteButton = symbol("sound","Ton ausschalten") {
             muted = !muted; engine.mute(muted)
             muteButton.setIcon(if (muted) "mute" else "sound")
@@ -290,35 +286,34 @@ class MainActivity : Activity(), Listener {
         transport = row(
             playButton.also { it.layoutParams=lp(dp(42),-1) },
             timeline.also { it.layoutParams=lp(0,-1,1f) },
-            time.also { it.layoutParams=lp(-2,-2) },
+            time.also { it.layoutParams=lp(dp(64),-1) },
             muteButton.also { it.layoutParams=lp(dp(42),-1) })
-        stage.addView(transport, lp(-1,dp(42),0f,4,0,4))
+        stage.addView(transport, lp(-1,dp(48),0f,4,0,4))
         stage.addView(compareRow,lp(-1,dp(40),0f,8,0,8,5))
 
         // panel
         panel = column().apply { setBackgroundColor(PANEL) }
         lookName = text("",17f,INK,true).apply {
             gravity=Gravity.CENTER_VERTICAL
-            setOnClickListener { tab=-1; refreshTabs() }
-        }
-        lookDesc = text("",11f,SUB).apply {
-            gravity=Gravity.CENTER
-            setOnClickListener {
-                val choices=PopupMenu(this@MainActivity,it)
-                cat.looks.forEachIndexed { index, look ->
-                    choices.menu.add(0,index,index,if(index==edit.look) "✓  ${look.name}" else look.name)
+            setOnClickListener { anchor ->
+                if (tab>=0) { tab=-1; refreshTabs() }
+                else PopupMenu(this@MainActivity,anchor).apply {
+                    cat.looks.forEachIndexed { i,l -> menu.add(0,i,i,l.name).apply { isCheckable=true; isChecked=i==edit.look } }
+                    setOnMenuItemClickListener { choice ->
+                        if (choice.itemId !in visibleLooks) { group=""; refreshLooks() }
+                        cards[choice.itemId]?.performClick()
+                        revealLook()
+                        true
+                    }
+                    show()
                 }
-                choices.setOnMenuItemClickListener { choice ->
-                    val n=if(twoRows) 2 else 1
-                    (lookRow.getChildAt(choice.itemId/n) as LinearLayout).getChildAt(choice.itemId%n).performClick()
-                }
-                choices.show()
             }
         }
+        categories=row()
         backLooks=symbol("back","Vorherige Looks",16) { pageLooks(-1) }
         nextLooks=symbol("next","Weitere Looks",16) { pageLooks(1) }
         browse=row(backLooks.also { it.layoutParams=lp(dp(35),-1) },
-            lookDesc.also { it.layoutParams=lp(0,-1,1f) },
+            categories.also { it.layoutParams=lp(0,-1,1f,6,0,6) },
             nextLooks.also { it.layoutParams=lp(dp(35),-1) })
         undoButton = symbol("undo","Rückgängig") { stepHistory(undo,redo) }
         redoButton = symbol("redo","Wiederholen") { stepHistory(redo,undo) }
@@ -328,7 +323,7 @@ class MainActivity : Activity(), Listener {
             setOnClickListener { showPad=!showPad; customPad=showPad; refreshTabs() }
         }
         panelHead = row(lookName.also { it.layoutParams = lp(0,-1,1f,12) },
-            padButton.also { it.layoutParams = lp(dp(48),-1) },
+            padButton.also { it.layoutParams = lp(dp(58),-1) },
             undoButton.also { it.layoutParams = lp(dp(38),-1) },
             redoButton.also { it.layoutParams = lp(dp(38),-1) },
             resetButton.also { it.layoutParams = lp(dp(38),-1,0f,0,0,4) })
@@ -439,13 +434,13 @@ class MainActivity : Activity(), Listener {
 
         // Derive the space from the actual image ratio, including when Android changes the insets.
         val head = if (wide) 44 else 49
-        val foot = if (video) 42 else 0
+        val foot = if (video) 48 else 0
         val rail = if (wide) 51 else 56
         toolbar.layoutParams = lp(-1,dp(head))
         val desired = (width/frameAspect).roundToInt()
         val free = height - dp(head+foot+45)
         val panelHeight = if (wide) height else (free-desired).coerceIn(
-            minOf(dp(254),(height*.39f).toInt()),minOf(dp(480),(height*.64f).toInt()))
+            minOf(dp(276),(height*.42f).toInt()),minOf(dp(360),(height*.53f).toInt()))
         val panelWidth = if (!wide) width else {
             val available = height-dp(head+foot+45)
             val flexible = width-(available*frameAspect).roundToInt()
@@ -456,17 +451,19 @@ class MainActivity : Activity(), Listener {
         tabRow.layoutParams = lp(-1,dp(rail))
         val innerH = (panelHeight/resources.displayMetrics.density).toInt() - rail - 42
         val innerW = (panelWidth/resources.displayMetrics.density).toInt()
-        val desc = innerH >= 158
+        val desc = innerH >= 176
         browse.visibility = if (desc) V.VISIBLE else V.GONE
-        val thumbArea = innerH - (if(desc) 34 else 0) - 56 - 2
-        twoRows = thumbArea >= 150
+        val thumbArea = innerH - (if(desc) 34 else 0) - 58 - 2
+        twoRows = wide && thumbArea >= 150
         val rows = if (twoRows) 2 else 1
-        columns = ((innerW-18)/96).coerceIn(2,5)
+        columns = ((innerW-18)/91f).roundToInt().coerceIn(2,7)
         tileW = (panelWidth - dp(18)) / columns
         tileH = (thumbArea/rows-26).coerceIn(40,142)
         toolSpace=innerH
         lookName.textSize = if(wide) 15f else 17f
-        lookDesc.textSize = if(innerW<270) 10.5f else 12f
+        backLooks.visibility=if (innerW>=330) V.VISIBLE else V.GONE
+        nextLooks.visibility=backLooks.visibility
+        if (!desc) group=""
         refreshCompare(); refreshLooks(); refreshTabs()
     }
     private fun pageLooks(direction: Int) {
@@ -486,7 +483,7 @@ class MainActivity : Activity(), Listener {
     }
     private fun alignSelection() {
         if(tileW<=0) return
-        val index=edit.look/(if(twoRows) 2 else 1)
+        val index=visibleLooks.indexOf(edit.look).coerceAtLeast(0)/(if(twoRows) 2 else 1)
         val first=(lookStrip.scrollX.toFloat()/tileW).roundToInt()
         val left=if(index in first until first+columns) first else index-columns/2
         lookStrip.scrollTo(left.coerceIn(0,(lookRow.childCount-columns).coerceAtLeast(0))*tileW,0)
@@ -505,7 +502,10 @@ class MainActivity : Activity(), Listener {
     private fun stepHistory(from: ArrayDeque<Edit>, to: ArrayDeque<Edit>) {
         if (from.isEmpty()) return
         to.addLast(edit.copy()); val mode = edit.mode; edit = from.removeLast()
+        val scroll=scroller.scrollY
+        if (edit.look !in visibleLooks) group=""
         updateHistory(); refreshLooks(); refreshTabs(); updateProfile(); push(); save()
+        scroller.scrollTo(0,scroll)
         if (mode != edit.mode) engine.thumbs()
     }
     override fun previewRange(range: Egl.Range) {
@@ -553,9 +553,85 @@ class MainActivity : Activity(), Listener {
         }
     }
     // ---------- view state
-    private fun push() {
+    private fun resetZoom() {
+        oneToOne=false; zoom=1f; panX=.5f; panY=.5f
+    }
+    private fun installGestures(surface: SurfaceView) {
+        var multi=false
+        var lastX=0f; var lastY=0f
+        var downX=0f; var downY=0f
+        val slop=android.view.ViewConfiguration.get(this).scaledTouchSlop
+        val showOriginal=Runnable {
+            if (loaded && !multi && compare==0) {
+                peek=true; surface.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); push()
+            }
+        }
+        fun cancelPeek() {
+            surface.removeCallbacks(showOriginal)
+            if (peek) { peek=false; push() }
+        }
+        fun zoomAt(next:Float,x:Float,y:Float) {
+            panX=anchor(surface.width.toFloat(),minOf(surface.width.toFloat(),surface.height*frameAspect),x,panX,zoom,next)
+            panY=anchor(surface.height.toFloat(),minOf(surface.height.toFloat(),surface.width/frameAspect),y,panY,zoom,next)
+            zoom=next
+            push(true)
+        }
+        val scale=android.view.ScaleGestureDetector(this,object:android.view.ScaleGestureDetector.SimpleOnScaleGestureListener(){
+            override fun onScaleBegin(detector: android.view.ScaleGestureDetector):Boolean {
+                if (compare==1) return false
+                if (oneToOne) {
+                    val fit=minOf(surface.width.toFloat()/frameWidth,surface.height.toFloat()/frameHeight)
+                    zoom=(1f/fit).coerceIn(1f,6f); oneToOne=false; refreshCompare(); push()
+                }
+                return true
+            }
+            override fun onScale(detector: android.view.ScaleGestureDetector):Boolean {
+                zoomAt((zoom*detector.scaleFactor).coerceIn(1f,6f),detector.focusX,detector.focusY)
+                return true
+            }
+        }).apply { isQuickScaleEnabled=false }
+        val taps=android.view.GestureDetector(this,object:android.view.GestureDetector.SimpleOnGestureListener(){
+            override fun onDown(e:MotionEvent)=true
+            override fun onDoubleTap(e:MotionEvent): Boolean {
+                cancelPeek(); multi=true
+                if (compare==1) { split=.5f; push() }
+                else if (zoom>1 || oneToOne) { resetZoom(); refreshCompare(); push() }
+                else zoomAt(2f,e.x,e.y)
+                return true
+            }
+        }).apply { setIsLongpressEnabled(false) }
+        surface.setOnTouchListener { v,e ->
+            if (!loaded) return@setOnTouchListener false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    multi=false; lastX=e.x; lastY=e.y; downX=e.x; downY=e.y
+                    if (compare==0) v.postDelayed(showOriginal,180)
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> { multi=true; cancelPeek() }
+                MotionEvent.ACTION_MOVE -> if (!multi) {
+                    if (abs(e.x-downX)>slop || abs(e.y-downY)>slop) v.removeCallbacks(showOriginal)
+                    val w=minOf(v.width.toFloat(),v.height*frameAspect)
+                    val h=minOf(v.height.toFloat(),v.width/frameAspect)
+                    if (compare==1) {
+                        split=((e.x-(v.width-w)/2)/w).coerceIn(0f,1f); push()
+                    } else if (oneToOne || zoom>1f) {
+                        val dx=if (oneToOne) frameWidth-v.width.toFloat() else w*zoom-v.width
+                        val dy=if (oneToOne) frameHeight-v.height.toFloat() else h*zoom-v.height
+                        if (dx>0) panX=(panX-(e.x-lastX)/dx).coerceIn(0f,1f)
+                        if (dy>0) panY=(panY-(e.y-lastY)/dy).coerceIn(0f,1f)
+                        push(!oneToOne)
+                    }
+                    lastX=e.x; lastY=e.y
+                }
+                MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL -> cancelPeek()
+            }
+            taps.onTouchEvent(e); scale.onTouchEvent(e)
+            true
+        }
+    }
+    private fun push(transformOnly:Boolean=false) {
         val e = edit.copy()
-        engine.set(View(e, if (peek) 2 else compare, split, grey, oneToOne && video, panX, panY))
+        engine.set(View(e, if (peek) 2 else compare, split, grey, oneToOne && video, panX, panY,zoom),transformOnly)
     }
     private fun refreshCompare() {
         compareRow.removeAllViews()
@@ -565,11 +641,11 @@ class MainActivity : Activity(), Listener {
         compareChip("Original",compare==2,1.08f) { compare=if(compare==2) 0 else 2 }
         compareChip("Vergleich",compare==1,1.22f) {
             compare=if(compare==1) 0 else 1
-            if(compare==1) { oneToOne=false; split=.5f }
+            if(compare==1) { resetZoom(); split=.5f }
         }
         compareChip("Grau",grey,.8f) { grey=!grey }
         if(video) compareChip("1:1",oneToOne,.65f) {
-            oneToOne=!oneToOne
+            zoom=1f; oneToOne=!oneToOne
             if(oneToOne && compare==1) compare=0
             panX=.5f;panY=.5f
         }
@@ -580,13 +656,42 @@ class MainActivity : Activity(), Listener {
         isSelected = on
         setOnClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); click() }
     }
+    private val tiles = mutableMapOf<Int,ImageView>()
+    private val cards = mutableMapOf<Int,LinearLayout>()
+    private fun selectCard(index: Int, active: Boolean) {
+        val item=cards[index] ?: return
+        item.isSelected=active
+        item.getChildAt(0).background=round(if(active) KEY else BORDER,10f)
+        (item.getChildAt(1) as TextView).apply {
+            setTextColor(if(active) KEY else INK)
+            typeface=if(active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        }
+    }
     private fun refreshLooks() {
+        tiles.clear(); cards.clear()
         lookRow.removeAllViews()
         val l = cat.looks[edit.look]
-        lookName.text = l.name; lookDesc.text = l.desc; lookDesc.tooltipText=l.desc
+        lookName.text = l.name+"  ▾"; lookName.tooltipText=l.desc
+        categories.removeAllViews()
+        listOf("" to "Alle","Stimmung" to "Stimmungen","Film" to "Filmprofile").forEach { (key,label) ->
+            val selected = group==key
+            val category=text(label,12f,if(selected) KEY else SUB,selected).apply {
+                gravity=Gravity.CENTER; isSelected=selected
+                if (selected) background=round(0xff3d3028.toInt(),9f)
+                setOnClickListener {
+                    if (group!=key) {
+                        group=key; lookStrip.scrollTo(0,0)
+                        refreshLooks()
+                    }
+                }
+            }
+            categories.addView(category,lp(0,-1,if (key.isEmpty()) .52f else 1f,1,1,1,1))
+        }
+        visibleLooks=cat.looks.indices.filter { group.isEmpty() || cat.looks[it].group==group }
         var stack = column()
-        cat.looks.forEachIndexed { i, look ->
-            if (!twoRows || i%2==0) {
+        visibleLooks.forEachIndexed { pos,i ->
+            val look=cat.looks[i]
+            if (!twoRows || pos%2==0) {
                 stack=column()
                 lookRow.addView(stack,lp(tileW,-2))
             }
@@ -594,7 +699,7 @@ class MainActivity : Activity(), Listener {
             val item = column().apply {
                 setPadding(dp(3),dp(2),dp(3),dp(2))
                 isSelected=chosen
-                contentDescription=look.name
+                contentDescription=look.name; tooltipText=look.desc
             }
             val image = FrameLayout(this).apply {
                 background = round(if(chosen) KEY else BORDER,10f)
@@ -602,6 +707,7 @@ class MainActivity : Activity(), Listener {
                 addView(ImageView(this@MainActivity).apply {
                     background=round(BORDER,8f); clipToOutline=true
                     scaleType=ImageView.ScaleType.CENTER_CROP
+                    tiles[i]=this
                     thumbs.getOrNull(i)?.let { setImageBitmap(it) }
                 },FrameLayout.LayoutParams(-1,-1))
             }
@@ -609,12 +715,17 @@ class MainActivity : Activity(), Listener {
             item.addView(text(look.name,11f,if(chosen)KEY else INK,chosen).apply {
                 gravity=Gravity.CENTER
             },lp(-1,dp(22)))
+            cards[i]=item
             item.setOnClickListener {
+                if (edit.look==i) return@setOnClickListener
                 remember()
+                selectCard(edit.look,false)
                 it.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                 edit.choose(i,cat)
                 if (compare==2) { compare=0; refreshCompare() }
-                refreshLooks(); refreshTabs(); push(); save()
+                selectCard(i,true)
+                lookName.text=look.name+"  ▾"; lookName.tooltipText=look.desc
+                push(); save()
             }
             stack.addView(item,lp(-1,-2))
         }
@@ -646,6 +757,7 @@ class MainActivity : Activity(), Listener {
                 setOnClickListener {
                     performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                     val fold = t == -1 && tab == -1 && !collapsed && !wide
+                    if (t==tab && t!=-1 && !collapsed) return@setOnClickListener
                     tab = t
                     if (fold != collapsed) {
                         collapsed = fold
@@ -660,11 +772,11 @@ class MainActivity : Activity(), Listener {
         looks.visibility = if (tab < 0 && !collapsed) V.VISIBLE else V.GONE
         scroller.visibility = if (tab < 0) V.GONE else V.VISIBLE
         padButton.visibility = if (tab >= 0) V.VISIBLE else V.GONE
-        lookName.text = if (tab<0) cat.looks[edit.look].name else tabs[if(video)tab else tab+1]
+        lookName.text = if (tab<0) cat.looks[edit.look].name+"  ▾" else tabs[if(video)tab else tab+1]
         if (tab >= 0) {
             val n=dialsFor(tab).size
-            showPad=customPad ?: (toolSpace>=n*41+89)
-            sliderHeight=((toolSpace-(if(showPad) 91 else 0))/n).coerceIn(41,58)
+            showPad=customPad ?: false
+            sliderHeight=((toolSpace-(if(showPad) 91 else 0))/n).coerceIn(56,68)
             padHeight=(toolSpace - sliderHeight*n - 8).coerceIn(83,156)
             padButton.text = if(showPad) "Regler" else "XY-Feld"
             val pair = when(tab) {
@@ -675,15 +787,20 @@ class MainActivity : Activity(), Listener {
                 else -> D.GrainScale to D.Dust
             }
             val bars = dialsFor(tab).associateWith { slider(it) }
-            val pad = GradePad(this, tab, edit, pair.first, pair.second, {
+            val defaults=Edit().also { it.choose(edit.look,cat) }.v
+            val pad = GradePad(this, tab, edit, defaults, pair.first, pair.second, {
                 if(compare==2) { compare=0; refreshCompare() }
                 remember()
             }, {
                 for (d in listOf(pair.first, pair.second)) {
                     val box = bars.getValue(d) as LinearLayout
                     val c = controls[d]
-                    (box.getChildAt(1) as SeekBar).progress = ((edit.v[d] - c.low) * 1000 / (c.high - c.low)).roundToInt()
-                    ((box.getChildAt(0) as LinearLayout).getChildAt(1) as TextView).text = valueText(d, edit.v[d])
+                    (box.getChildAt(1) as EditTrack).progress = ((edit.v[d] - c.low) * 1000 / (c.high - c.low)).roundToInt()
+                    val label=valueText(d,edit.v[d])
+                    box.getChildAt(1).stateDescription=label
+                    ((box.getChildAt(0) as LinearLayout).getChildAt(1) as TextView).apply {
+                        text=label; setTextColor(if (edit.v[d]!=defaults[d]) KEY else SUB)
+                    }
                 }
                 push()
             }, { save() })
@@ -695,44 +812,69 @@ class MainActivity : Activity(), Listener {
     }
     private fun slider(d: Int): V {
         val c = controls[d]
-        val box = column().apply { layoutParams=lp(-1,dp(if (d==D.Strength) 50 else sliderHeight)) }
+        val box = column().apply { layoutParams=lp(-1,dp(if (d==D.Strength) 52 else sliderHeight)) }
         val value = text(valueText(d, edit.v[d]), 13f, if (d == D.Strength) KEY else INK)
         value.contentDescription = "Wert für ${c.name}"
         val name = text(c.name, 13f, INK)
-        box.addView(row(name.also { it.layoutParams = lp(0,-2,1f) },value),lp(-1,dp(19)))
-        val bar = SeekBar(this).apply {
-            max = 1000; progress = (((edit.v[d] - c.low) / (c.high - c.low)) * 1000).roundToInt()
-            progressTintList = android.content.res.ColorStateList.valueOf(KEY); thumbTintList = android.content.res.ColorStateList.valueOf(INK)
-            setPadding(dp(7),0,dp(7),0)
-            contentDescription=c.name
+        box.addView(row(name.also { it.layoutParams = lp(0,-1,1f); it.gravity=Gravity.CENTER_VERTICAL },value.also { it.layoutParams=lp(-2,-1) }),lp(-1,dp(24)))
+        val home = Edit().also { it.choose(edit.look,cat) }.v[d]
+        val span = c.high-c.low
+        fun progressOf(x: Float) = ((x-c.low)*1000/span).roundToInt()
+        val bar = EditTrack(this).apply {
+            this.home = progressOf(home)
+            progress = progressOf(edit.v[d])
+            contentDescription = c.name
+            stateDescription = valueText(d,edit.v[d])
         }
-        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s: SeekBar, p: Int, user: Boolean) {
-                if (!user) return
-                var x = c.low + (c.high - c.low) * p / 1000f
-                x = if (c.high - c.low <= 6) (x * 100).roundToInt() / 100f else x.roundToInt().toFloat()
-                if (abs(x - c.initial) < (c.high - c.low) * .012f) x = c.initial  // snap home
-                edit.v[d] = x; value.text = valueText(d, x); sliders.getChildAt(0)?.invalidate(); push()
+        var modified = false
+        fun setValue(raw: Float) {
+            val x = (if (span<=6) (raw*100).roundToInt()/100f else raw.roundToInt().toFloat()).coerceIn(c.low,c.high)
+            if (x==edit.v[d]) return
+            if (!modified) {
+                if (compare==2) { compare=0; refreshCompare() }
+                remember(); modified=true
             }
-            override fun onStartTrackingTouch(s: SeekBar) {
-                if (compare==2) { compare=0; refreshCompare(); push() }
-                remember()
+            edit.v[d]=x
+            value.text=valueText(d,x)
+            value.setTextColor(if (x!=home || d==D.Strength) KEY else SUB)
+            bar.stateDescription=value.text
+            if (showPad && tab>=0) sliders.getChildAt(0)?.invalidate()
+            push()
+        }
+        bar.change = { setValue(if(it==bar.home) home else c.low+span*it/1000f) }
+        bar.finish = {
+            bar.progress=progressOf(edit.v[d])
+            if (modified) { modified=false; save() }
+        }
+        fun applyNumber(x:Float) { setValue(x); bar.finish() }
+        value.setTextColor(if (edit.v[d]!=home || d==D.Strength) KEY else SUB)
+        value.setPadding(dp(12),0,dp(4),0)
+        value.gravity=Gravity.CENTER_VERTICAL
+        value.setOnClickListener {
+            val input = EditText(this).apply {
+                inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED or
+                    android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                setText(edit.v[d].toString().removeSuffix(".0")); selectAll()
             }
-            override fun onStopTrackingTouch(s: SeekBar) { status(null); save() }
-        })
-        // Double tap the name: back to the default (the look's own value for halation, grain, vignette).
+            val dialog=AlertDialog.Builder(this).setTitle(c.name).setView(input)
+                .setNegativeButton("Abbrechen",null).setNeutralButton("Zurücksetzen") { _,_ -> applyNumber(home) }
+                .setPositiveButton("Übernehmen",null).show()
+            fun submit() {
+                val n=input.text.toString().replace(',','.').toFloatOrNull()
+                if(n!=null && n in c.low..c.high) { applyNumber(n); dialog.dismiss() }
+                else input.error="Wert zwischen ${c.low} und ${c.high}"
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { submit() }
+            input.setOnEditorActionListener { _,_,_ -> submit(); true }
+            input.requestFocus()
+            dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        }
         name.setOnLongClickListener { status(c.hint); status.postDelayed(hideMessage,2500); true }
         var lastTap = 0L
         name.setOnClickListener {
-            val now = System.currentTimeMillis()
-            if (now - lastTap < 350) {
-                remember()
-                sliders.getChildAt(0)?.invalidate()
-                val home = Edit().also { it.choose(edit.look, cat) }.v[d]
-                edit.v[d] = home; value.text = valueText(d, home)
-                bar.progress = (((home - c.low) / (c.high - c.low)) * 1000).roundToInt(); push(); save()
-            }
-            lastTap = now
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now-lastTap < 350) { applyNumber(home); lastTap=0L }
+            else lastTap=now
         }
         box.addView(bar, lp(-1,0,1f))
         return box
@@ -765,10 +907,11 @@ class MainActivity : Activity(), Listener {
     }
     private fun open(u: Uri) {
         save()
+        filmstrip.clear()
         uri = u
         if (focus) toggleFocus()
-        posUs = 0; loaded = false; focus = false; compare = 0; oneToOne = false; grey = false
-        undo.clear(); redo.clear(); updateHistory(); tab = -1; collapsed = false
+        posUs = 0; loaded = false; focus = false; compare = 0; resetZoom(); peek=false; grey = false
+        undo.clear(); redo.clear(); updateHistory(); tab = -1; collapsed = false; group=""
         sizeEditor()
         val saved = runCatching { prefs.getString("edit:$u", null)?.let { Edit.fromJson(JSONObject(it)) } }.getOrNull()
             ?.takeIf { it.first.look in cat.looks.indices && it.first.mode in 0..2 && it.first.v.all(Float::isFinite) }
@@ -848,6 +991,8 @@ class MainActivity : Activity(), Listener {
         frameWidth = w; frameHeight = h
         this.video = video; this.durationUs = durationUs; this.fps = fps
         edit.mode = mode; loaded = true
+        if (video) uri?.let { filmstrip.load(it,durationUs) }
+        time.tag=null
         position(posUs, false)
         frameAspect = w.toFloat() / h; dimensions = "$w × $h"
         title.text = name
@@ -867,10 +1012,21 @@ class MainActivity : Activity(), Listener {
         }
         posUs=us; this.playing=playing
         stage.keepScreenOn=playing
-        if (durationUs > 0) timeline.progress = (us * 1000 / durationUs).toInt()
-        time.text = stamp(us) + " / " + stamp(durationUs)
+        if (durationUs > 0) timeline.progress = (us * timeline.max / durationUs).toInt()
+        val seconds=(if(showRemaining) durationUs-us else us).coerceAtLeast(0)/1_000_000
+        val label=if (showRemaining) -seconds-1 else seconds
+        if (time.tag!=label) {
+            time.tag=label
+            time.text=(if(showRemaining) "−" else "")+stamp(seconds*1_000_000)
+            time.contentDescription="Position ${stamp(us)} von ${stamp(durationUs)}"
+        }
     }
-    override fun thumbs(images: List<Bitmap>) { thumbs = images; refreshLooks() }
+    override fun thumbs(images: List<Bitmap>) {
+        images.forEachIndexed { index, image ->
+            if (thumbs.getOrNull(index)!==image) tiles[index]?.setImageBitmap(image)
+        }
+        thumbs=images
+    }
     override fun stats(text: String) { /* Diagnostics stay in logcat. */ }
     override fun progress(fraction: Float, label: String) {
         if (engine.cancel.get()) return

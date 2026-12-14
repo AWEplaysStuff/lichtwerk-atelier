@@ -8,7 +8,7 @@ import android.view.HapticFeedbackConstants
 import kotlin.math.*
 
 /** A two-axis control with labelled directions. The numeric sliders remain independently usable. */
-class GradePad(ctx: Context, private val tab: Int, private val edit: Edit,
+class GradePad(ctx: Context, private val tab: Int, private val edit: Edit, private val defaults: FloatArray,
     private val horizontal: Int, private val vertical: Int, private val begin: () -> Unit,
     private val update: () -> Unit, private val end: () -> Unit) : View(ctx) {
     private val unit = resources.displayMetrics.density
@@ -81,9 +81,9 @@ class GradePad(ctx: Context, private val tab: Int, private val edit: Edit,
         fun set(d:Int, f:Float) {
             val c = controls[d]
             val raw = c.low + f.coerceIn(0f,1f)*(c.high-c.low)
-            val home = abs(raw-c.initial)<(c.high-c.low)*.018f
-            if (home && edit.v[d]!=c.initial) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            edit.v[d] = if (home) c.initial else if (c.high-c.low <= 6) round(raw*100)/100 else round(raw)
+            val home = abs(raw-defaults[d])<(c.high-c.low)*.018f
+            if (home && edit.v[d]!=defaults[d]) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            edit.v[d] = if (home) defaults[d] else if (c.high-c.low <= 6) round(raw*100)/100 else round(raw)
         }
         set(horizontal,(event.x-pad)/(width-2*pad))
         set(vertical,1-(event.y-pad)/(height-2*pad))

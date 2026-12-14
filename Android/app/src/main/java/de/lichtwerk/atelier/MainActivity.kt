@@ -113,7 +113,8 @@ class MainActivity : Activity(), Listener {
     private lateinit var browse: LinearLayout
     private lateinit var backLooks: TextView
     private lateinit var nextLooks: TextView
-    private val restoreDesc = Runnable { lookDesc.text = cat.looks[edit.look].desc }
+    private var collapsed = false
+    private var preview = Egl.Range.SDR
     private lateinit var overlay: FrameLayout
     private lateinit var overlayBar: ProgressBar
     private lateinit var overlayText: TextView
@@ -127,7 +128,10 @@ class MainActivity : Activity(), Listener {
         super.onCreate(state)
         cat = Catalog(this)
         edit.choose(0, cat)
-        engine = Engine(this, cat, this)
+        @Suppress("DEPRECATION")
+        val hdrTypes = if (android.os.Build.VERSION.SDK_INT >= 34) display?.mode?.supportedHdrTypes
+            else display?.hdrCapabilities?.supportedHdrTypes
+        engine = Engine(this, cat, this, hdrTypes ?: intArrayOf())
         setContentView(layout())
         sizeEditor()
         val last = prefs.getString("last", null)
@@ -347,7 +351,7 @@ class MainActivity : Activity(), Listener {
             setOnScrollChangeListener { _,_,_,_,_ ->
                 removeCallbacks(snapStrip)
                 if(!touchingStrip) postDelayed(snapStrip,115)
-                updateBrowse(true)
+                updateBrowse()
             }
         }
         looks = column()
@@ -359,7 +363,7 @@ class MainActivity : Activity(), Listener {
         tools = column().apply { setPadding(dp(13),0,dp(13),0) }
         sliders = column()
         tools.addView(sliders)
-        scroller = ScrollView(this).apply { addView(tools); isVerticalScrollBarEnabled = true }
+        scroller = ScrollView(this).apply { addView(tools); isVerticalScrollBarEnabled = false }
         panel.addView(scroller,lp(-1,0,1f))
         tabRow = row().apply { setBackgroundColor(0xFF141519.toInt()) }
         panel.addView(tabRow,lp(-1,dp(54)))
@@ -418,7 +422,8 @@ class MainActivity : Activity(), Listener {
     private fun sizeEditor() {
         val width = editor.width; val height = editor.height
         wide = width > height && width >= dp(520)
-        val state = listOf(width,height,frameAspect,focus,loaded,video).joinToString()
+        if (wide) collapsed = false
+        val state = listOf(width,height,frameAspect,focus,loaded,video,collapsed).joinToString()
         if (lastLayout == state) return
         lastLayout = state
         val showTools = loaded && !focus
@@ -446,7 +451,8 @@ class MainActivity : Activity(), Listener {
             val flexible = width-(available*frameAspect).roundToInt()
             flexible.coerceIn(minOf(dp(248),(width*.39f).toInt()),minOf(dp(325),(width*.42f).toInt()))
         }
-        panel.layoutParams = lp(panelWidth,panelHeight)
+        panel.layoutParams = lp(panelWidth,if (collapsed && !wide) dp(rail) else panelHeight)
+        panelHead.visibility = if (collapsed) V.GONE else V.VISIBLE
         tabRow.layoutParams = lp(-1,dp(rail))
         val innerH = (panelHeight/resources.displayMetrics.density).toInt() - rail - 42
         val innerW = (panelWidth/resources.displayMetrics.density).toInt()
@@ -469,7 +475,7 @@ class MainActivity : Activity(), Listener {
         val dest=(current + columns*direction).coerceIn(0,(lookRow.childCount-columns).coerceAtLeast(0))
         lookStrip.smoothScrollTo(dest*tileW,0)
     }
-    private fun updateBrowse(scrolling: Boolean) {
+    private fun updateBrowse() {
         if (tileW<=0) return
         val left=(lookStrip.scrollX.toFloat()/tileW).roundToInt()
         val right=(left+columns).coerceAtMost(lookRow.childCount)
@@ -477,12 +483,6 @@ class MainActivity : Activity(), Listener {
         nextLooks.isEnabled=right<lookRow.childCount
         backLooks.alpha=if(backLooks.isEnabled)1f else .24f
         nextLooks.alpha=if(nextLooks.isEnabled)1f else .24f
-        if(scrolling) {
-            val n=if(twoRows)2 else 1
-            lookDesc.text="${left*n+1}–${minOf(right*n,cat.looks.size)} von ${cat.looks.size} Looks"
-            lookDesc.removeCallbacks(restoreDesc)
-            lookDesc.postDelayed(restoreDesc,900)
-        }
     }
     private fun alignSelection() {
         if(tileW<=0) return
@@ -490,7 +490,7 @@ class MainActivity : Activity(), Listener {
         val first=(lookStrip.scrollX.toFloat()/tileW).roundToInt()
         val left=if(index in first until first+columns) first else index-columns/2
         lookStrip.scrollTo(left.coerceIn(0,(lookRow.childCount-columns).coerceAtLeast(0))*tileW,0)
-        updateBrowse(false)
+        updateBrowse()
     }
     private fun revealLook() { lookStrip.post { alignSelection() } }
     private fun updateHistory() {
@@ -508,8 +508,13 @@ class MainActivity : Activity(), Listener {
         updateHistory(); refreshLooks(); refreshTabs(); updateProfile(); push(); save()
         if (mode != edit.mode) engine.thumbs()
     }
+    override fun previewRange(range: Egl.Range) {
+        preview = range
+        if (loaded) updateProfile()
+    }
     private fun updateProfile() {
-        profile.text = if (video && info.isNotBlank()) "$dimensions  ·  $info  ·  HDR ▾"
+        val badge = if (preview == Egl.Range.SDR) "" else "HDR  ·  "
+        profile.text = badge + if (video && info.isNotBlank()) "$dimensions  ·  $info ▾"
             else if (video) "${dimensions}  ·  %.2f fps  ·  %s ▾".format(fps, listOf("O-Log2", "O-Log", "Rec.709")[edit.mode])
             else listOf(dimensions,info).filter { it.isNotBlank() }.joinToString("  ·  ")+" ▾"
     }
@@ -599,12 +604,6 @@ class MainActivity : Activity(), Listener {
                     scaleType=ImageView.ScaleType.CENTER_CROP
                     thumbs.getOrNull(i)?.let { setImageBitmap(it) }
                 },FrameLayout.LayoutParams(-1,-1))
-                if(chosen) addView(ImageView(this@MainActivity).apply {
-                    background=round(KEY,10f);setImageDrawable(AtelierIcon("check",BG,dp(14)))
-                    scaleType=ImageView.ScaleType.CENTER
-                },FrameLayout.LayoutParams(dp(18),dp(18),Gravity.TOP or Gravity.END).apply {
-                    topMargin=dp(4);marginEnd=dp(4)
-                })
             }
             item.addView(image,lp(-1,dp(tileH)))
             item.addView(text(look.name,11f,if(chosen)KEY else INK,chosen).apply {
@@ -646,14 +645,19 @@ class MainActivity : Activity(), Listener {
                 addView(text(s,if (wide) 10f else 11f,tint,active).apply { gravity=Gravity.CENTER },lp(-1,-2,0f,0,2))
                 setOnClickListener {
                     performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                    tab=t; refreshTabs()
+                    val fold = t == -1 && tab == -1 && !collapsed && !wide
+                    tab = t
+                    if (fold != collapsed) {
+                        collapsed = fold
+                        sizeEditor()
+                    } else refreshTabs()
                 }
             }
             tabRow.addView(item,lp(0,-1,1f,1,3,1,3))
         }
         strength.removeAllViews(); strength.addView(slider(D.Strength))
         sliders.removeAllViews()
-        looks.visibility = if (tab < 0) V.VISIBLE else V.GONE
+        looks.visibility = if (tab < 0 && !collapsed) V.VISIBLE else V.GONE
         scroller.visibility = if (tab < 0) V.GONE else V.VISIBLE
         padButton.visibility = if (tab >= 0) V.VISIBLE else V.GONE
         lookName.text = if (tab<0) cat.looks[edit.look].name else tabs[if(video)tab else tab+1]
@@ -764,7 +768,7 @@ class MainActivity : Activity(), Listener {
         uri = u
         if (focus) toggleFocus()
         posUs = 0; loaded = false; focus = false; compare = 0; oneToOne = false; grey = false
-        undo.clear(); redo.clear(); updateHistory(); tab = -1
+        undo.clear(); redo.clear(); updateHistory(); tab = -1; collapsed = false
         sizeEditor()
         val saved = runCatching { prefs.getString("edit:$u", null)?.let { Edit.fromJson(JSONObject(it)) } }.getOrNull()
             ?.takeIf { it.first.look in cat.looks.indices && it.first.mode in 0..2 && it.first.v.all(Float::isFinite) }

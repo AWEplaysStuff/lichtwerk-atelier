@@ -32,6 +32,7 @@ class View(
 )
 
 interface Listener {
+    fun previewRange(range: Egl.Range)
     fun opened(name: String, video: Boolean, w: Int, h: Int, durationUs: Long, fps: Float, info: String, mode: Int, rotation: Int = 0)
     fun position(us: Long, playing: Boolean)
     fun thumbs(images: List<Bitmap>)
@@ -42,7 +43,7 @@ interface Listener {
 }
 
 // All GPU and codec work on one thread: preview, playback, thumbnails and export.
-class Engine(private val ctx: Context, private val cat: Catalog, private val ui: Listener) {
+class Engine(private val ctx: Context, private val cat: Catalog, private val ui: Listener, private val hdrTypes: IntArray) {
     private val thread = HandlerThread("Lichtwerk GPU").also { it.start() }
     private val h = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
@@ -58,6 +59,7 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
     private val src = Source()
     private var photo: Photo? = null; private var photoBuf = 0; private var photoUri: Uri? = null
     private var uri: Uri? = null
+    private var decoderAligned = false
     private var hasFrame = false; private var frameUs = 0L
     @Volatile private var view = View(Edit())
     private var playing = false; private var sound: Sound? = null
@@ -81,11 +83,11 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
     init { h.post { guarded { setup(); ready = true } } }
 
     private fun setup() {
-        egl = Egl()
+        egl = Egl(hdrTypes)
         shaders = Shaders(ctx)
         dev = Develop(shaders, cat); thumbDev = Develop(shaders, cat)
         val vs = "#version 310 es\nout vec2 uv;uniform vec4 rect;void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1);uv=vec2(p.x,1.-p.y);gl_Position=vec4(rect.xy+p*rect.zw,0,1);}"
-        val fs = "#version 310 es\nprecision mediump float;in vec2 uv;out vec4 o;uniform sampler2D t;void main(){o=texture(t,uv);}"
+        val fs = "#version 310 es\nprecision highp float;in vec2 uv;out highp vec4 o;uniform highp sampler2D t;void main(){o=texture(t,uv);}"
         blit = link(vs, fs)
         val m = LongArray(1); G.glGetInteger64v(G.GL_MAX_SHADER_STORAGE_BLOCK_SIZE, m, 0); maxBlock = m[0]
         Log.i(TAG, "GPU: ${G.glGetString(G.GL_RENDERER)}, SSBO max ${maxBlock shr 20} MB")
@@ -103,11 +105,11 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
         surface?.let { egl.release(it) }; surface = null
         if (s != null && s.isValid && w > 0 && hgt > 0) {
             val window = egl.window(s)
-            if (window != EGL14.EGL_NO_SURFACE && egl.current(window)) {
-                surface = window; sw = w; sh = hgt
-                EGL14.eglSwapInterval(egl.display, 1)
-                draw()
-            }
+            val range = egl.range
+            main.post { ui.previewRange(range) }
+            surface = window; sw = w; sh = hgt
+            EGL14.eglSwapInterval(egl.display, 1)
+            draw()
         }
     } }
     fun set(v: View) {
@@ -211,6 +213,7 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
         val d = decoder ?: return
         val c = clip!!
         val target = us.coerceIn(0, max(0, c.durationUs - (1e6 / c.fps).toLong()))
+        decoderAligned = false
         d.seek(target)
         val half = (5e5 / c.fps).toLong()
         val deadline = SystemClock.elapsedRealtime() + 8000
@@ -227,7 +230,7 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
     private fun upload(f: Pair<Int, Long>) {
         val d = decoder!!
         d.transfer(f.first, src)
-        frameUs = f.second; hasFrame = true
+        frameUs = f.second; hasFrame = true; decoderAligned = true
     }
 
     // ---- rendering
@@ -257,19 +260,19 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
         val fr = frameFor(v)
         if (viewTex == 0 || viewW != fr.w || viewH != fr.h) {
             if (viewTex != 0) G.glDeleteTextures(1, intArrayOf(viewTex), 0)
-            viewTex = Planes.texture(G.GL_RGBA8, fr.w, fr.h); viewW = fr.w; viewH = fr.h
+            viewTex = Planes.texture(G.GL_RGBA16F, fr.w, fr.h); viewW = fr.w; viewH = fr.h
             G.glTexParameteri(G.GL_TEXTURE_2D, G.GL_TEXTURE_MIN_FILTER, G.GL_LINEAR)
             G.glTexParameteri(G.GL_TEXTURE_2D, G.GL_TEXTURE_MAG_FILTER, G.GL_LINEAR)
         }
         val time = clip?.let { (frameUs * it.fps / 1e6).roundToInt() } ?: 0
         val look = if (v.compare == 2) v.edit.neutral() else v.edit
         if (v.compare == 1) {
-            render(dev, fr, v.edit.neutral(), time); dev.view(v.grey, 0, 0f); dev.develop(src); dev.show(viewTex)
+            render(dev, fr, v.edit.neutral(), time); dev.view(v.grey, 0, 0f, egl.range, photo != null); dev.develop(src); dev.show(viewTex)
         }
         render(dev, fr, look, time)
         val fromX = if (v.compare == 1) (v.split * fr.w).roundToInt() else 0
         val scr = min(sw.toFloat() / fr.w, sh.toFloat() / fr.h)
-        dev.view(v.grey, fromX, if (v.compare == 1) max(1f, 3f / scr) else 0f)
+        dev.view(v.grey, fromX, if (v.compare == 1) max(1f, 3f / scr) else 0f, egl.range, photo != null)
         dev.develop(src); dev.show(viewTex)
         // Fit the frame into the surface.
         G.glViewport(0, 0, sw, sh)
@@ -291,11 +294,20 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
         if (playing) return
         var from = frameUs
         if (from >= c.durationUs - (2e6 / c.fps)) from = 0
-        d.seek(from); skipUntil = from - (5e5 / c.fps).toLong()
+        // The current frame is already on screen. Continue with the next sample
+        // without flushing the codec or decoding the GOP again on every Play.
+        val resume = decoderAligned && hasFrame && !d.ended && from == frameUs
+        if (!resume) { decoderAligned = false; d.seek(from) }
+        skipUntil = from - (5e5 / c.fps).toLong()
         playing = true; rendered = 0; late = 0; worstMs = 0.0
         startUs = -1
+        if (resume) startClock(c, from)
         main.post { ui.position(from, true) }
         h.post(tick)
+    }
+    private fun startClock(c: Clip, from: Long) {
+        startUs = from; t0 = System.nanoTime(); lastShown = 0
+        sound = Sound(ctx, c.uri, from, muted).also { it.start() }
     }
     private fun stopPlay() {
         if (!playing) return
@@ -318,8 +330,7 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
             }
             if (f.second < skipUntil) { d.done(f.first); h.post(this); return }
             val now = System.nanoTime()
-            if (startUs < 0) { startUs = f.second; t0 = now + 30_000_000; lastShown = 0
-                sound = Sound(ctx, c.uri, f.second, muted).also { it.start() } }
+            if (startUs < 0) startClock(c, f.second)
             val due = t0 + (f.second - startUs) * 1000
             val frameNs = (1e9 / c.fps).toLong()
             if (now > due + frameNs * 2 && due - lastShown < 50_000_000L) { late++; d.done(f.first); h.post(this); return }
@@ -450,6 +461,7 @@ class Engine(private val ctx: Context, private val cat: Catalog, private val ui:
             var videoTrack = -1; var started2 = false
             val bytes = if (bits == 10) W * H * 3 else W * H * 3 / 2
             for (i in yuv.indices) yuv[i] = ssbo(bytes.toLong(), null, G.GL_DYNAMIC_READ)
+            decoderAligned = false
             dec.seek(0)
             val info = MediaCodec.BufferInfo()
             val total = max(1L, c.durationUs)

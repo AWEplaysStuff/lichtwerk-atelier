@@ -21,7 +21,12 @@ import kotlin.math.sqrt
 const val TAG = "Lichtwerk"
 
 // One GLES 3.1 context. Everything GPU happens on the thread that made it current.
-class Egl {
+class Egl(hdrTypes: IntArray) {
+    // EGL_EXT_gl_colorspace_bt2020_hlg / _pq. Only use a transfer the display supports.
+    enum class Range(val colorSpace: Int) { HLG(0x3540), PQ(0x3340), SDR(0) }
+    private val ranges: List<Range>
+    var range = Range.SDR
+        private set
     val display: EGLDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
     val config: EGLConfig
     val context: EGLContext
@@ -29,11 +34,23 @@ class Egl {
     init {
         val v = IntArray(2)
         check(EGL14.eglInitialize(display, v, 0, v, 1)) { "EGL" }
-        val attrs = intArrayOf(EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
-            EGL14.EGL_RENDERABLE_TYPE, EGLExt.EGL_OPENGL_ES3_BIT_KHR, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT, EGL14.EGL_NONE)
-        val configs = arrayOfNulls<EGLConfig>(1); val n = IntArray(1)
-        check(EGL14.eglChooseConfig(display, attrs, 0, configs, 0, 1, n, 0) && n[0] > 0) { "EGL config" }
-        config = configs[0]!!
+        val ext = EGL14.eglQueryString(display, EGL14.EGL_EXTENSIONS).orEmpty().split(' ')
+        val supported = buildList {
+            if (android.view.Display.HdrCapabilities.HDR_TYPE_HLG in hdrTypes &&
+                "EGL_EXT_gl_colorspace_bt2020_hlg" in ext) add(Range.HLG)
+            if (android.view.Display.HdrCapabilities.HDR_TYPE_HDR10 in hdrTypes &&
+                "EGL_EXT_gl_colorspace_bt2020_pq" in ext) add(Range.PQ)
+        }
+        fun choose(bits: Int, alpha: Int): EGLConfig? {
+            val attrs = intArrayOf(EGL14.EGL_RED_SIZE,bits,EGL14.EGL_GREEN_SIZE,bits,EGL14.EGL_BLUE_SIZE,bits,
+                EGL14.EGL_ALPHA_SIZE,alpha,EGL14.EGL_RENDERABLE_TYPE,EGLExt.EGL_OPENGL_ES3_BIT_KHR,
+                EGL14.EGL_SURFACE_TYPE,EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,EGL14.EGL_NONE)
+            val configs = arrayOfNulls<EGLConfig>(1); val n = IntArray(1)
+            return if (EGL14.eglChooseConfig(display,attrs,0,configs,0,1,n,0) && n[0]>0) configs[0] else null
+        }
+        val ten = if (supported.isNotEmpty()) choose(10,2) else null
+        ranges = (if (ten != null) supported else emptyList()) + Range.SDR
+        config = ten ?: checkNotNull(choose(8,8)) { "EGL config" }
         context = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0)
         check(context != EGL14.EGL_NO_CONTEXT) { "GLES 3 context" }
         pbuffer = EGL14.eglCreatePbufferSurface(display, config, intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
@@ -46,7 +63,21 @@ class Egl {
         EGL14.eglReleaseThread()
         EGL14.eglTerminate(display)
     }
-    fun window(s: Surface): EGLSurface = EGL14.eglCreateWindowSurface(display, config, s, intArrayOf(EGL14.EGL_NONE), 0)
+    fun window(s: Surface): EGLSurface {
+        for (candidate in ranges) {
+            val attrs = if (candidate == Range.SDR) intArrayOf(EGL14.EGL_NONE)
+                else intArrayOf(0x309D, candidate.colorSpace, EGL14.EGL_NONE) // EGL_GL_COLORSPACE_KHR
+            val win = EGL14.eglCreateWindowSurface(display, config, s, attrs, 0)
+            if (win == EGL14.EGL_NO_SURFACE) continue
+            if (current(win)) {
+                range = candidate
+                Log.i(TAG, "Vorschau: $candidate")
+                return win
+            }
+            EGL14.eglDestroySurface(display, win)
+        }
+        error("Vorschaufläche nicht verfügbar")
+    }
     fun current(s: EGLSurface? = null) = EGL14.eglMakeCurrent(display, s ?: pbuffer, s ?: pbuffer, context)
     fun swap(s: EGLSurface) = EGL14.eglSwapBuffers(display, s)
     fun release(s: EGLSurface) { current(); EGL14.eglDestroySurface(display, s) }
@@ -221,7 +252,14 @@ class Develop(private val sh: Shaders, private val cat: Catalog) {
         setf(P.scale, scale)
         seti(P.time, time); seti(P.seed, time * 3 + 1)
     }
-    fun view(grey: Boolean, fromX: Int, line: Float) { seti(P.grey, b(grey)); seti(P.fromX, fromX); setf(P.line, line) }
+    fun view(grey: Boolean, fromX: Int, line: Float, range: Egl.Range, photo: Boolean) {
+        seti(P.grey, b(grey)); seti(P.fromX, fromX); setf(P.line, line)
+        seti(P.hdrOutput, when (range) {
+            Egl.Range.SDR -> 0
+            Egl.Range.HLG -> if (photo) 5 else 4
+            Egl.Range.PQ -> if (photo) 7 else 6
+        })
+    }
     fun encoderLayout(bits: Int, output: Output) { seti(P.nv12, bits); seti(P.hdrOutput, output.hdrMode) }
 
     private fun upload() {
@@ -318,7 +356,7 @@ class Develop(private val sh: Shaders, private val cat: Catalog) {
 
     // Output kernels, after develop().
     fun show(view: Int) {
-        G.glBindImageTexture(0, view, 0, false, 0, G.GL_WRITE_ONLY, G.GL_RGBA8)
+        G.glBindImageTexture(0, view, 0, false, 0, G.GL_WRITE_ONLY, G.GL_RGBA16F)
         run("show", w, h)
         G.glMemoryBarrier(G.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT or G.GL_TEXTURE_FETCH_BARRIER_BIT)
     }

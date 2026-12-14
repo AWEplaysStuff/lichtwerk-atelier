@@ -6,7 +6,9 @@ Die früheren Gerätetests liefen auf dem OPPO Find X9 Ultra. Die neuen Exportpr
 
 ## HDR und Versand
 
-Unter **Export** bleiben SDR und HDR getrennt wählbar. Die Vorschau zeigt SDR.
+Unter **Export** bleiben SDR und HDR getrennt wählbar. Ab Version 1.6 zeigt Atelier Fotos und Videos automatisch in HDR, wenn Display und Grafiktreiber eine 10-Bit-Vorschau mit BT.2020 und HLG oder PQ unterstützen. Dann steht **HDR** in der Formatzeile. Andernfalls bleibt die Vorschau in SDR. Die Videovorschau verwendet die Helligkeitskurve von **Kamera HDR**.
+
+Tippe im Hochformat erneut auf den aktiven Reiter **Looks**, um die Leiste ein- oder auszuklappen. Beim Fortsetzen der Wiedergabe verwendet die App den laufenden Decoder, solange er zum sichtbaren Bild passt.
 
 - **Kamera HDR** erzeugt eine einzelne MP4 für Galerie und Versand. Wie bei der OPPO-Referenz bleiben die kodierte Auflösung und der Drehhinweis der Kamera erhalten. Das Profil verwendet 10-Bit-HEVC mit HLG und bei passendem Encoder Dolby Vision 8.4. Nur bei SDR und Log werden die Mitteltöne leicht angehoben. Die Darstellung nach einer Umwandlung durch einen Messenger hängt von dessen Verarbeitung ab.
 - **HDR · Handy** hebt die Mitteltöne an und speichert 10-Bit-HEVC mit BT.2020 und HLG ohne Dolby-Vision-Metadaten. Die Galerie bestimmt, wann das Display auf HDR umschaltet.

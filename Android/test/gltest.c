@@ -31,7 +31,9 @@ static U prog(const char* defs){
   char head[256]; snprintf(head,256,"#version 310 es\n%s\n",defs);
   const char*parts[2]={head,src}; U sh=glCreateShader(0x91B9); glShaderSource(sh,2,parts,0); glCompileShader(sh);
   I ok; glGetShaderiv(sh,0x8B81,&ok); if(!ok){char log[8192];glGetShaderInfoLog(sh,8192,0,log);printf("%s\n%s",defs,log);exit(1);}
-  U p=glCreateProgram(); glAttachShader(p,sh); glLinkProgram(p); glUseProgram(p); return p;
+  U p=glCreateProgram(); glAttachShader(p,sh); glLinkProgram(p);
+  glGetProgramiv(p,0x8B82,&ok); if(!ok){char log[8192]; glGetProgramInfoLog(p,8192,0,log);printf("%s\n%s",defs,log);exit(1);}
+  glUseProgram(p); return p;
 }
 static U buf(long n,const void*d){U b;glGenBuffers(1,&b);glBindBuffer(SSBO,b);glBufferData(SSBO,n<16?16:n,d,0x88EA);return b;}
 static void* map(U b,long n){glBindBuffer(SSBO,b);return glMapBufferRange(SSBO,0,n,1);}
@@ -50,6 +52,33 @@ static unsigned short f2half(float f){ // round to nearest
 #include <math.h>
 static unsigned rnd=12345; static float frand(void){rnd=rnd*1664525u+1013904223u;return (rnd>>8)/16777216.f;}
 
+// Check the actual GPU signals for black, mid-grey and peak white against
+// the inverse HLG OOTF and ST 2084, independently of window/display support.
+static int previewTest(void){
+  const char *test="\nlayout(local_size_x=1) in; layout(std430,binding=7) writeonly buffer Result{float values[];};"
+    "void main(){uint i=gl_GlobalInvocationID.x;values[i]=encodeHDR(vec3(float(i)*.5)).g;}";
+  char *base=src; src=malloc(strlen(base)+strlen(test)+1);strcpy(src,base);strcat(src,test);
+  prog(""); free(src);src=base;
+  for(int mode=4;mode<=7;mode++)for(int hdr=0;hdr<=1;hdr++){
+    Params p={0};p.hdrOutput=mode;p.hdrTransfer=hdr;
+    glBindBufferBase(SSBO,0,buf(sizeof(p),&p));
+    U out=buf(16,NULL); glBindBufferBase(SSBO,7,out);
+    glDispatchCompute(3,1,1);glMemoryBarrier(0xFFFFFFFF);
+    float *result=map(out,16);
+    for(int i=0;i<3;i++){
+      double v=i*.5,x=mode%2 && i?pow((v+.055)/1.055,2.4):pow(v,2.4);
+      double light=.203*x*(1+3*x*x+(!hdr && mode%2==0?.35*(1-x):0));
+      double z=pow(light,1./1.2),n=pow(light/10,2610./16384.);
+      double expected=mode<6?(z<=1./12?sqrt(3*z):.17883277*log(12*z-.28466892)+.55991073)
+          :pow((3424./4096+2413./128*n)/(1+2392./128*n),2523./32);
+      if(!isfinite(result[i])||fabs(result[i]-expected)>.001){
+        printf("HDR mode %d sample %d: %f expected %f\n",mode,i,result[i],expected);unmap();return 1;
+      }
+    }
+    unmap();
+  }
+  printf("HLG and PQ preview curves OK\n");return 0;
+}
 static int blurTest(int n,int lines,int Lv,int floats){
   char defs[128]; snprintf(defs,128,"#define K_blur\n#define L %d\n%s",Lv,floats?"#define BLUR_FLOAT":"");
   U p=prog(defs);
@@ -138,7 +167,8 @@ int main(int argc,char**argv){
   I cx[]={0x3098,3,0x30FB,1,EGL_NONE}; P c=eglCreateContext(d,cfg,0,cx);
   I pa[]={0x3057,1,0x3056,1,EGL_NONE}; P s=eglCreatePbufferSurface(d,cfg,pa); eglMakeCurrent(d,s,s,c);
   FILE*f=fopen(argv[1],"rb"); fseek(f,0,2); long len=ftell(f); rewind(f); src=calloc(len+1,1); fread(src,1,len,f);
-  int bad=0;
+  prog("#define K_show");
+  int bad=previewTest();
   bad+=blurTest(1000,3,4,0); bad+=blurTest(1920,3,8,0); bad+=blurTest(3840,2,16,0); bad+=blurTest(7000,2,32,0);
   bad+=blurTest(37,5,4,1); bad+=blurTest(1,2,4,1); bad+=blurTest(255,4,4,0);
   bad+=yuvTest(64,48,0,1); bad+=yuvTest(64,48,90,1); bad+=yuvTest(64,48,0,0); bad+=yuvTest(64,48,90,0);
